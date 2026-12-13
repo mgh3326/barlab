@@ -42,6 +42,21 @@ US_COLUMNS: Final = (
     "batch_id",
     "fetched_at",
 )
+CRYPTO_COLUMNS: Final = (
+    "venue",
+    "market",
+    "symbol",
+    "time_utc",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "quote_volume",
+    "trade_count",
+    "source",
+    "fetched_at",
+)
 LOAD_COLUMNS: Final = (
     "corpus",
     "file_key",
@@ -53,8 +68,13 @@ LOAD_COLUMNS: Final = (
     "reason",
     "batch_id",
 )
-TABLE_COLUMNS: Final = {"kr_minute_bars": KR_COLUMNS, "us_minute_bars": US_COLUMNS}
+TABLE_COLUMNS: Final = {
+    "kr_minute_bars": KR_COLUMNS,
+    "us_minute_bars": US_COLUMNS,
+    "crypto_minute_bars": CRYPTO_COLUMNS,
+}
 TABLE_CONFLICT: Final = {
     "kr_minute_bars": ("venue", "symbol", "time_utc", "source"),
     "us_minute_bars": ("symbol", "time_utc", "source"),
+    "crypto_minute_bars": ("venue", "market", "symbol", "time_utc"),
 }

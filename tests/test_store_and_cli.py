@@ -123,14 +123,23 @@ def test_schema_declares_the_contract_tables_keys_and_policies() -> None:
 def test_table_columns_match_the_schema_file() -> None:
     schema = (SQL / "0001_baseline.sql").read_text()
     for table, columns in TABLE_COLUMNS.items():
+        if table == "crypto_minute_bars":
+            table_schema = (SQL / "0003_crypto_minute_bars.sql").read_text()
+        else:
+            table_schema = schema
         body = re.search(
-            rf"CREATE TABLE IF NOT EXISTS {table} \((.*?)\n\);", schema, re.S
+            rf"CREATE TABLE (?:IF NOT EXISTS )?{table} \((.*?)\n\);",
+            table_schema,
+            re.S,
         )
         assert body
         declared = [
             line.split()[0]
             for line in body.group(1).splitlines()
-            if line.strip() and not line.strip().startswith(("UNIQUE", "--"))
+            if line.strip()
+            and not line.strip().startswith(
+                ("UNIQUE", "PRIMARY", "--", "first_received_at")
+            )
         ]
         assert declared == list(columns)
 

@@ -1,0 +1,57 @@
+name: CI (any ref)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Exact 40-hex commit SHA to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          TARGET_SHA: ${{ inputs.ref }}
+        run: '[[ "$TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]]'
+
+  ci:
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.ref }}
+
+  status:
+    if: ${{ always() && needs.validate.result == 'success' }}
+    needs: [validate, ci]
+    runs-on: ubuntu-24.04
+    permissions:
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET_SHA: ${{ inputs.ref }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      VERIFY_RESULT: ${{ needs.ci.outputs.verify }}
+      MIGRATION_RESULT: ${{ needs.ci.outputs.migration }}
+      SECRETS_RESULT: ${{ needs.ci.outputs.secrets }}
+    steps:
+      - name: Publish watched checks on the tested SHA
+        shell: bash
+        run: |
+          publish() {
+            local check="$1" result="$2" state
+            case "$result" in
+              success) state=success ;;
+              failure) state=failure ;;
+              *) return 0 ;;
+            esac
+            gh api "repos/${GITHUB_REPOSITORY}/statuses/${TARGET_SHA}" \
+              -f context="$check" -f state="$state" -f target_url="$RUN_URL"
+          }
+          publish verify "$VERIFY_RESULT"
+          publish migration "$MIGRATION_RESULT"
+          publish secrets "$SECRETS_RESULT"

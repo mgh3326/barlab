@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+    outputs:
+      verify:
+        value: ${{ jobs.results.outputs.verify }}
+      migration:
+        value: ${{ jobs.results.outputs.migration }}
+      secrets:
+        value: ${{ jobs.results.outputs.secrets }}
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ inputs.ref || github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: "0.11.0"
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked pytest -q
+
+  secrets:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ inputs.ref || github.sha }}
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DISPATCH_REF: ${{ inputs.ref }}
+        run: |
+          if [[ -z "$DISPATCH_REF" && -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            python3 scripts/check_public.py --base "$BASE_SHA"
+          else
+            python3 scripts/check_public.py
+          fi
+
+  migration:
+    runs-on: ubuntu-24.04
+    services:
+      timescale:
+        image: timescale/timescaledb:2.24.0-pg16@sha256:5db0a2eb9cde672e5ea90336f72d220c016cc5046c61d88d284e7f0aa47ef7db
+        env:
+          POSTGRES_PASSWORD: ci-synthetic
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Compare Goose baseline with the pinned source and exercise writer SQL
+        shell: bash
+        env:
+          TIMESCALE_CONTAINER: ${{ job.services.timescale.id }}
+          TIMESCALE_PORT: ${{ job.services.timescale.ports['5432'] }}
+          GOOSE_DRIVER: postgres
+          SYNTHETIC_PASSWORD: ci-synthetic
+        run: |
+          scratch="$(mktemp -d)"
+          goose="$scratch/goose"
+          curl -fsSL --retry 3 -o "$goose" \
+            https://github.com/pressly/goose/releases/download/v3.26.0/goose_linux_x86_64
+          printf '%s  %s\n' 8b3eee9845cd87d827ba1abddb85235fb3684f9fb1666426f647ddd12fd29efe "$goose" |
+            sha256sum --check
+          chmod +x "$goose"
+          db() {
+            docker exec -i "$TIMESCALE_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres "$@"
+          }
+          db -d postgres -c 'CREATE DATABASE original'
+          db -d postgres -c 'CREATE DATABASE migrated'
+          db -d original < tests/fixtures/auto_trader_schema.sql
+          export GOOSE_DBSTRING="host=localhost port=${TIMESCALE_PORT} user=postgres password=${SYNTHETIC_PASSWORD} dbname=migrated sslmode=disable"
+          "$goose" -env=none -dir db/migrations up-to 1
+
+          for database in original migrated; do
+            docker exec "$TIMESCALE_CONTAINER" pg_dump -U postgres --schema-only \
+              --schema=public --no-owner --no-privileges --exclude-table='goose_db_version*' "$database" |
+              sed '/^\\restrict /d; /^\\unrestrict /d' > "$scratch/$database.sql"
+            db -d "$database" -At -c '
+              SELECT hypertable_schema, hypertable_name, dimension_number, column_name,
+                     column_type, dimension_type, time_interval
+              FROM timescaledb_information.dimensions
+              WHERE hypertable_schema = $$public$$
+              ORDER BY hypertable_name, dimension_number' > "$scratch/$database.dimensions"
+          done
+          diff -u "$scratch/original.sql" "$scratch/migrated.sql"
+          diff -u "$scratch/original.dimensions" "$scratch/migrated.dimensions"
+          test "$(wc -l < "$scratch/migrated.dimensions")" -eq 2
+
+          for attempt in 1 2; do
+            db -d migrated < tests/fixtures/fillwire_writer.sql
+          done
+          test "$(db -d migrated -At -c 'SELECT count(*) FROM kr_minute_bars')" = 1
+          test "$(db -d migrated -At -c 'SELECT count(*) FROM us_minute_bars')" = 1
+          test "$(db -d migrated -At -c 'SELECT count(*) FROM backfill_manifest')" = 2
+
+          "$goose" -env=none -dir db/migrations up-to 2
+          test "$(db -d migrated -At -c "
+            SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name = 'policy_compression'
+          ")" = 2
+
+  results:
+    if: ${{ always() && inputs.ref != '' }}
+    needs: [verify, migration, secrets]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      verify: ${{ needs.verify.result }}
+      migration: ${{ needs.migration.result }}
+      secrets: ${{ needs.secrets.result }}
+    steps:
+      - run: 'true'

@@ -5,6 +5,23 @@ on:
   push:
     branches: [main]
 
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+    outputs:
+      verify:
+        value: ${{ jobs.results.outputs.verify }}
+      migration:
+        value: ${{ jobs.results.outputs.migration }}
+      secrets:
+        value: ${{ jobs.results.outputs.secrets }}
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ inputs.ref || github.event_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -15,6 +32,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref || github.sha }}
       - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         with:
           version: "0.11.0"
@@ -30,6 +48,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref || github.sha }}
       - run: python3 scripts/check_public.py
 
   migration:
@@ -50,6 +69,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref || github.sha }}
       - name: Compare Goose baseline with the pinned source and exercise writer SQL
         shell: bash
         env:
@@ -100,3 +120,15 @@ jobs:
           test "$(db -d migrated -At -c "
             SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name = 'policy_compression'
           ")" = 2
+
+  results:
+    if: ${{ always() && inputs.ref != '' }}
+    needs: [verify, migration, secrets]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      verify: ${{ needs.verify.result }}
+      migration: ${{ needs.migration.result }}
+      secrets: ${{ needs.secrets.result }}
+    steps:
+      - run: 'true'

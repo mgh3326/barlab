@@ -1,5 +1,6 @@
 version: 1
 enabled: true
+any_ref_workflow: ci-any-ref.yml
 required_checks:
   - verify
   - migration

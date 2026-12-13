@@ -216,3 +216,14 @@ def test_sealed_interior_row_is_refused_even_with_false_session_date(
     with pytest.raises(LoaderRefused, match="holdout"):
         run(load_us_corpus(store, tmp_path))
     assert not store.tables["us_minute_bars"]
+
+
+def test_unreadable_footer_records_error_and_continues(tmp_path: Path) -> None:
+    _corpus(tmp_path, {"b.parquet": _rows("SYNTH", T, "2024-03-11")}, 4)
+    valid = next(tmp_path.rglob("b.parquet"))
+    valid.with_name("a.parquet").write_bytes(b"invalid parquet footer")
+    store = FakeStore()
+    report = run(load_us_corpus(store, tmp_path))
+    assert (report.files_error, report.files_done, report.rows_inserted) == (1, 1, 4)
+    assert [row["status"] for row in store.loads] == ["error", "done"]
+    assert store.loads[0]["rows_expected"] == 0

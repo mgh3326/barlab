@@ -9,8 +9,10 @@ never dropped. One symbol = one resumable unit.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -96,23 +98,32 @@ async def load_toss_staging(
 
     for symbol in targets:
         key = f"symbol={symbol}"
-        if key in done:
-            report.files_skipped_resume += 1
-            continue
-        if limit_symbols is not None and attempted >= limit_symbols:
-            break
-        attempted += 1
         rows_expected = rows_read = rows_inserted = 0
         try:
+            # Collector pages are write-once. A resumed collection can append
+            # pages under the same batch, so bind completion to both.
+            pages = sorted(
+                path.name for path in (root / "data" / key).glob("*.parquet")
+            )
+            identity = json.dumps([manifest["batch_id"], pages]).encode()
+            key += f"/artifact={sha256(identity).hexdigest()}"
+            if key in done:
+                report.files_skipped_resume += 1
+                continue
+            if limit_symbols is not None and attempted >= limit_symbols:
+                break
+            attempted += 1
+            if not pages:
+                raise staging.StagingContractError("symbol_has_no_fragments")
             rows_expected = sum(
                 f.row_count for f in staging.iter_fragments(root, symbol)
             )
             table = staging.read_symbol(root, symbol, padding="keep")
             _window_check(table, manifest)
             rows_read = table.num_rows
-            if rows_read > rows_expected:
+            if rows_read != rows_expected:
                 raise ValueError(
-                    f"rows_read {rows_read} > fragment footers {rows_expected}"
+                    f"rows_read {rows_read} != fragment footers {rows_expected}"
                 )
             for offset in range(0, rows_read, BATCH_ROWS):
                 rows = batch_rows(table.slice(offset, BATCH_ROWS), batch_id=batch_id)
@@ -133,7 +144,6 @@ async def load_toss_staging(
                 )
             )
             continue
-        dropped = rows_expected - rows_read
         report.files_done += 1
         report.rows_read += rows_read
         report.rows_inserted += rows_inserted
@@ -144,7 +154,7 @@ async def load_toss_staging(
                 rows_expected,
                 rows_read,
                 rows_inserted,
-                f"duplicates_dropped={dropped}",
+                f"duplicates_ignored={rows_read - rows_inserted}",
                 batch_id,
             )
         )

@@ -92,20 +92,20 @@ uv run --locked barlab load-toss --root "$TOSS_STAGING_ROOT"
 
 ### `load_manifest` — 로더가 파일(또는 심볼) 단위로 한 행씩 기록
 
-`corpus`, `file_key`(코퍼스 루트 기준 경로 / `symbol=<code>`), `target_table`, `status`(`done`\|`error`),
+`corpus`, `file_key`(코퍼스 루트 기준 경로 / `symbol=<code>/artifact=<digest>`), `target_table`, `status`(`done`\|`error`),
 `rows_expected`(parquet 푸터), `rows_read`, `rows_inserted`, `reason`, `batch_id`, `loaded_at`.
 
 ## 로더
 
 공통: 파일 하나 = 재시작 단위. `load_manifest`에 `done`인 파일은 다시 읽지 않습니다. 파일이 실패하면 `error`
 행을 남기고 다음 파일로 계속하며 종료 코드는 1입니다. 테이블 insert가 `ON CONFLICT DO NOTHING`이라
-`load_manifest`를 잃고 다시 돌려도 중복이 생기지 않습니다(`rows_inserted`=0). DB 쓰기는 최대 50,000행 단위입니다. Toss는 읽기 단계에서 심볼별로 중복을 제거합니다.
+`load_manifest`를 잃고 다시 돌려도 중복이 생기지 않습니다(`rows_inserted`=0). DB 쓰기는 최대 50,000행 단위입니다. Toss는 staging 계약에 따라 한 심볼 안의 중복 시각을 오류로 처리합니다. DB의 기존 키와 충돌한 행 수는 `duplicates_ignored`로 기록합니다. Toss 완료 키는 배치와 파일 목록에 묶입니다. 이전 심볼 전용 완료 기록이 있거나 배치에 페이지가 추가되면 해당 심볼을 다시 읽으며, DB 고유 키로 중복 삽입을 피합니다.
 `--dry-run`은 DB 없이 읽기·검증·행 수만 계산합니다.
 
 | 코퍼스 | 대상 | 행 수 검사 |
 |---|---|---|
 | `us-intraday-corpus-v1` | `<root>/dataset/freq=1m/**/*.parquet` → `us_minute_bars` (`ALPACA`/`SIP`) | 파일: 푸터 행 수 = 읽은 행 수. 전체: 모든 파일이 끝났을 때 현재 1m 파일의 완료 기록에서 읽은 행 합 = `manifest.json`의 `phases[timeframe=1m].rows_exploration` (일부만 적재했으면 비교하지 않고 `partial_load_not_compared`) |
-| `toss-phase2-staging` | `<root>/data/symbol=*/` → `kr_minute_bars` (`TOSS`/`COMBINED`) | 심볼: 읽은 행 ≤ 푸터 합(차이는 중복 제거 수로 `reason`에 기록), 모든 `session_date_kst`가 manifest 창 안, manifest `symbol_count` = 디스크 심볼 수. Toss manifest에는 행 합계가 없어 푸터 합이 기준입니다 |
+| `toss-phase2-staging` | `<root>/data/symbol=*/` → `kr_minute_bars` (`TOSS`/`COMBINED`) | 심볼: 읽은 행 = 푸터 합, 모든 `session_date_kst`가 manifest 창 안, manifest `symbol_count` = 디스크 심볼 수. Toss manifest에는 행 합계가 없어 푸터 합이 기준입니다 |
 
 - 🔴 **sealed holdout은 읽지 않습니다.** US 코퍼스는 `dataset/`만 읽고, 경로에 `holdout`이 있거나 어떤 행이든
   `session_date`가 holdout 창(2025-01-01~2026-07-31)에 들면 적재 전체를 중단(종료 코드 2)합니다. 선언된 거래일과 봉 시작 시각의 ET 날짜를 모두 검사합니다.

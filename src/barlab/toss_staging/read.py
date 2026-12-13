@@ -348,7 +348,7 @@ def read_symbol(
     combined = _with_bar_start(combined).sort_by(BAR_START_COLUMN)
     combined = _apply_padding(combined, padding)
     if columns is not None:
-        wanted = list(dict.fromkeys((*columns, BAR_START_COLUMN)))
+        wanted = list(dict.fromkeys((*columns, "time_utc", BAR_START_COLUMN)))
         combined = combined.select(wanted)
     return combined
 

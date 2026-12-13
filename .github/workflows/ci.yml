@@ -32,6 +32,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
       - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         with:
@@ -48,8 +49,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
-      - run: python3 scripts/check_public.py
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DISPATCH_REF: ${{ inputs.ref }}
+        run: |
+          if [[ -z "$DISPATCH_REF" && -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            python3 scripts/check_public.py --base "$BASE_SHA"
+          else
+            python3 scripts/check_public.py
+          fi
 
   migration:
     runs-on: ubuntu-24.04

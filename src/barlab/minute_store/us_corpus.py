@@ -187,11 +187,10 @@ async def load_us_corpus(
         if limit_files is not None and attempted >= limit_files:
             break
         attempted += 1
-        footer = pq.ParquetFile(path)
-        rows_expected = footer.metadata.num_rows
-        footer.close()
-        rows_read = rows_inserted = 0
+        rows_expected = rows_read = rows_inserted = 0
         try:
+            with pq.ParquetFile(path) as footer:
+                rows_expected = footer.metadata.num_rows
             for table in _batches(path):
                 _guard_dates(table, path)
                 rows = batch_rows(table, batch_id=batch_id, fetched_at=fetched_at)

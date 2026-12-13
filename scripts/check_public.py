@@ -21,7 +21,7 @@ PATTERNS = {
         rb"sk-(?:proj-)?[A-Za-z0-9_-]{24,}|"
         rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|"
         rb"(?i:postgres(?:ql)?://[^/\s:@]+:[^/\s@]+@)|"
-        rb"""(?i:["']?(?:api[_-]?key|api[_-]?secret|app[_-]?key|app[_-]?secret|access[_-]?token)["']?\s*[:=]\s*["'][^"'\s]{12,}["'])"""
+        rb"""(?i:["']?(?:api[_-]?key|api[_-]?secret|app[_-]?key|app[_-]?secret|access[_-]?token)["']?\s*[:=]\s*(?:["'][^"'\s]{12,}["']|[A-Za-z0-9_+/=.-]{12,}))"""
     ),
     "account-number": re.compile(
         rb"""(?i:["']?(?:account[_-]?(?:number|no|id)|cano|acnt_no)["']?\s*[:=]\s*["']?\d{8,}(?:-\d+)*\b)|"""
@@ -55,7 +55,7 @@ def violations(path: str, size: int, data: bytes | None) -> list[str]:
     if PurePosixPath(path).name == ".env.example" and any(
         line.strip()
         and not line.lstrip().startswith(b"#")
-        and not line.rstrip().endswith(b"=")
+        and (b"=" not in line or line.partition(b"=")[2].strip())
         for line in data.splitlines()
     ):
         result.append("example-env-has-values")
@@ -80,15 +80,30 @@ def git(*args: str) -> bytes:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--staged", action="store_true")
-    args = parser.parse_args()
-    entries = (
-        git("ls-files", "--stage", "-z")
-        if args.staged
-        else git("ls-tree", "-r", "-z", "HEAD")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--staged", action="store_true")
+    scope.add_argument(
+        "--base", help="also scan trees of commits introduced since this base"
     )
+    args = parser.parse_args()
+    if args.staged:
+        entries = git("ls-files", "--stage", "-z").split(b"\0")
+    else:
+        commits = ["HEAD"]
+        if args.base:
+            base = git(
+                "rev-parse", "--verify", "--end-of-options", args.base + "^{commit}"
+            )
+            commits.extend(
+                git("rev-list", base.decode().strip() + "..HEAD").decode().split()
+            )
+        entries = dict.fromkeys(
+            entry
+            for commit in commits
+            for entry in git("ls-tree", "-r", "-z", commit).split(b"\0")
+        )
     failed = False
-    for entry in entries.split(b"\0"):
+    for entry in entries:
         if not entry:
             continue
         metadata, name = entry.split(b"\t", 1)

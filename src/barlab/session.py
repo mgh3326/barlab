@@ -76,11 +76,16 @@ def session_segment_of(
     if market == "kr" and venue == "KRX":
         if opens <= local < closes:
             return s.KRX_REGULAR
-        if day >= KRX_AFTER_LAUNCH and local >= closes and time(16) <= clock < time(20):
+        after_open = time(17) if day in KRX_CSAT else time(16)
+        if (
+            day >= KRX_AFTER_LAUNCH
+            and local >= closes
+            and after_open <= clock < time(20)
+        ):
             return s.KRX_AFTER
     if market == "kr" and venue in {"NXT", "NTX"} and day >= NXT_LAUNCH:
         # Main trading opens at 09:00:30, inside the bar labelled 09:00.
-        if day == date(2026, 11, 19):
+        if day in {date(2025, 11, 13), date(2026, 11, 19)}:
             windows = (
                 (time(10), time(16, 20), s.NXT_OVERLAP),
                 (time(16, 40), time(20), s.NXT_POST),

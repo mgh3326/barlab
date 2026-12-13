@@ -51,14 +51,18 @@ def _row(
 
 
 def _staging(
-    root: Path, symbols: dict[str, list[dict]], *, declared: int | None = None
+    root: Path,
+    symbols: dict[str, list[dict]],
+    *,
+    declared: int | None = None,
+    batch_id: str = BATCH_ID,
 ):
     root.mkdir(parents=True, exist_ok=True)
     (root / "manifest.json").write_text(
         json.dumps(
             {
                 "artifact_state": STAGING_CONTRACT,
-                "batch_id": BATCH_ID,
+                "batch_id": batch_id,
                 "symbol_count": len(symbols) if declared is None else declared,
                 "window": {"start_date": "2025-01-01", "end_date": "2025-12-31"},
             }
@@ -69,7 +73,7 @@ def _staging(
             b"artifact_state": STAGING_CONTRACT.encode(),
             b"source": SOURCE.encode(),
             b"value_semantics": VALUE_SEMANTICS.encode(),
-            b"batch_id": BATCH_ID.encode(),
+            b"batch_id": batch_id.encode(),
             b"symbol": symbol.encode(),
             b"request_before": b"2025-12-31T15:30:00+09:00",
             b"next_before": b"2025-01-01T09:00:00+09:00",
@@ -126,14 +130,16 @@ def test_resume_and_row_count_evidence(tmp_path: Path):
     assert first.files_done == 1
     second = run(load_toss_staging(store, tmp_path))
     assert second.files_skipped_resume == 1 and second.files_done == 1
-    done = {r["file_key"]: r for r in store.loads if r["status"] == "done"}
+    done = {
+        r["file_key"].split("/")[0]: r for r in store.loads if r["status"] == "done"
+    }
     assert set(done) == {"symbol=000001", "symbol=000002"}
     assert (
         done["symbol=000001"]["rows_expected"]
         == done["symbol=000001"]["rows_read"]
         == 4
     )
-    assert done["symbol=000001"]["reason"] == "duplicates_dropped=0"
+    assert done["symbol=000001"]["reason"] == "duplicates_ignored=0"
     assert second.checks["manifest_symbols"]["ok"]
 
 
@@ -174,3 +180,66 @@ def test_dry_run_inserts_nothing(tmp_path: Path):
     report = run(load_toss_staging(NullStore(), tmp_path))
     assert report.rows_read == 4 and report.rows_inserted == 0 and report.ok
     assert CORPUS == "toss-phase2-staging"
+
+
+def test_new_artifact_loads_even_if_earlier_artifact_completed(tmp_path: Path):
+    first, second = tmp_path / "first", tmp_path / "second"
+    _staging(first, {"000001": ROWS[:1]})
+    extra = _row("000001", _end("2025-03-05", "09:01"))
+    _staging(
+        second,
+        {"000001": [row | {"batch_id": "second-batch"} for row in [ROWS[0], extra]]},
+        batch_id="second-batch",
+    )
+    store = FakeStore()
+    run(load_toss_staging(store, first))
+    report = run(load_toss_staging(store, second))
+    assert report.ok and report.rows_inserted == 1
+    assert run(load_toss_staging(store, second)).files_skipped_resume == 1
+
+
+def test_empty_symbol_cannot_be_recorded_as_done(tmp_path: Path):
+    _staging(tmp_path, {"000001": ROWS})
+    next(tmp_path.rglob("*.parquet")).unlink()
+    store = FakeStore()
+    report = run(load_toss_staging(store, tmp_path))
+    assert not report.ok
+    assert [row["status"] for row in store.loads] == ["error"]
+
+
+def test_projection_keeps_both_timestamps(tmp_path: Path):
+    from barlab.toss_staging.read import read_symbol
+
+    _staging(tmp_path, {"000001": ROWS})
+    for day in (date(2025, 3, 3), date(2025, 3, 6)):
+        table = read_symbol(tmp_path, "000001", session_date=day, columns=("close",))
+        assert table.column_names == ["close", "time_utc", "bar_start_utc"]
+
+
+def test_appending_page_in_same_batch_invalidates_completion(tmp_path: Path):
+    import shutil
+
+    active, extra = tmp_path / "active", tmp_path / "extra"
+    _staging(active, {"000001": ROWS[:1]})
+    _staging(extra, {"000001": [_row("000001", _end("2025-03-05", "09:01"))]})
+    store = FakeStore()
+    run(load_toss_staging(store, active))
+    first = next(active.rglob("*.parquet"))
+    shutil.copyfile(
+        next(extra.rglob("*.parquet")), first.with_name("part-0001.parquet")
+    )
+    report = run(load_toss_staging(store, active))
+    assert report.ok and report.rows_read == 2 and report.rows_inserted == 1
+    assert store.loads[-1]["reason"] == "duplicates_ignored=1"
+
+
+def test_repeated_toss_timestamp_is_a_staging_error(tmp_path: Path):
+    from barlab.toss_staging.contract import StagingContractError
+    from barlab.toss_staging.read import read_symbol
+
+    _staging(tmp_path, {"000001": [ROWS[0], ROWS[0]]})
+    with pytest.raises(StagingContractError, match="duplicate_time_key"):
+        read_symbol(tmp_path, "000001")
+    store = FakeStore()
+    report = run(load_toss_staging(store, tmp_path))
+    assert report.files_error == 1 and not store.tables["kr_minute_bars"]

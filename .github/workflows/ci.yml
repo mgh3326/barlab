@@ -54,7 +54,7 @@ jobs:
         shell: bash
         env:
           TIMESCALE_CONTAINER: ${{ job.services.timescale.id }}
-          TIMESCALE_PORT: ${{ job.services.timescale.ports[5432] }}
+          TIMESCALE_PORT: ${{ job.services.timescale.ports['5432'] }}
           GOOSE_DRIVER: postgres
           SYNTHETIC_PASSWORD: ci-synthetic
         run: |

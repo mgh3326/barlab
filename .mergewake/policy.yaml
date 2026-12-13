@@ -1,0 +1,18 @@
+version: 1
+enabled: true
+required_checks:
+  - verify
+  - migration
+  - secrets
+blocking:
+  - paths: ['.github/workflows/**', '.mergewake/**', 'scripts/check_public.py', '.githooks/**']
+    reason: These files enforce verification and public repository controls.
+  - paths: ['db/migrations/**']
+    reason: Schema changes affect both barlab loaders and fillwire writers.
+review_gate:
+  land: graded
+fast_lane:
+  max_changed_lines: 50
+deploy_approval:
+  - paths: ['db/migrations/**']
+    reason: SQL migration on the desktop research database requires operator approval.

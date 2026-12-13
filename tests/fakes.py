@@ -11,8 +11,7 @@ from barlab.minute_store.columns import TABLE_COLUMNS, TABLE_CONFLICT
 class FakeStore:
     def __init__(self) -> None:
         self.tables: dict[str, dict[tuple[Any, ...], dict[str, Any]]] = {
-            "kr_minute_bars": {},
-            "us_minute_bars": {},
+            table: {} for table in TABLE_COLUMNS
         }
         self.loads: list[dict[str, Any]] = []
         self.batches = 0

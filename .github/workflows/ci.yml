@@ -131,6 +131,35 @@ jobs:
             SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name = 'policy_compression'
           ")" = 2
 
+          "$goose" -env=none -dir db/migrations up-to 3
+          db -d migrated <<'SQL'
+          INSERT INTO crypto_minute_bars
+            (venue, market, symbol, time_utc, open, high, low, close, volume,
+             quote_volume, trade_count, source, fetched_at)
+          VALUES
+            ('BINANCE_SPOT', 'USDT', 'BTCUSDT', '2025-01-01 00:00Z',
+             0.1234567890123456789, 1, 0.1, 1, 2, 2.5, 3,
+             'BINANCE_ARCHIVE', '2025-02-01 00:00Z'),
+            ('UPBIT', 'KRW', 'KRW-BTC', '2025-01-01 00:00Z',
+             1, 1, 1, 1, 2, 2, NULL, 'UPBIT_REST', '2025-01-02 00:00Z');
+          INSERT INTO crypto_minute_bars SELECT * FROM crypto_minute_bars
+          ON CONFLICT (venue, market, symbol, time_utc) DO NOTHING;
+          SQL
+          test "$(db -d migrated -At -c 'SELECT count(*) FROM crypto_minute_bars')" = 2
+          test "$(db -d migrated -At -c "
+            SELECT open FROM crypto_minute_bars
+            WHERE venue = 'BINANCE_SPOT' AND first_received_at >= fetched_at
+          ")" = 0.1234567890123456789
+          test "$(db -d migrated -At -c "
+            SELECT column_name FROM timescaledb_information.dimensions
+            WHERE hypertable_name = 'crypto_minute_bars'
+          ")" = time_utc
+          "$goose" -env=none -dir db/migrations up
+          test "$(db -d migrated -At -c "
+            SELECT count(*) FROM timescaledb_information.jobs
+            WHERE proc_name = 'policy_compression' AND hypertable_name = 'crypto_minute_bars'
+          ")" = 1
+
   results:
     if: ${{ always() && inputs.ref != '' }}
     needs: [verify, migration, secrets]

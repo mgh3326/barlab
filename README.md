@@ -49,3 +49,31 @@ git config core.hooksPath .githooks
 - [분봉 저장소 / Minute-store guide](src/barlab/minute_store/README.md)
 - [세션·순도 계약 / Session and purity contract](contracts/minute-bars.md)
 - [이관 및 출처 / Ownership and provenance](docs/decisions/minute-store-ownership.md)
+
+### Binance 현물 1분봉
+
+기본 아카이브 루트는 HDD의 `/mnt/research-hdd/barlab/binance`입니다.
+다른 디스크나 기존 연구 아카이브를 사용하려면 두 명령에 같은 `--root`를 지정합니다.
+ZIP은 루트 아래 `binance/klines_1m/<SYMBOL>/<PERIOD>.zip`에 있고,
+`binance/manifest.jsonl`에 체크섬, 행 수와 수집 시각이 기록됩니다.
+기존 auto_trader 아카이브의 같은 형식을 읽습니다.
+
+```sh
+barlab fetch-binance --symbols BTCUSDT,ETHUSDT --from 2024-01 --to 2025-01
+barlab load-binance --dry-run
+barlab load-binance
+```
+
+`--from`과 `--to`는 양 끝 월을 포함합니다. 지난 달은 월간 ZIP을, 현재 UTC 월은
+어제까지의 일간 ZIP을 사용합니다. 아직 공개되지 않았거나 상장 전인 파일의 HTTP 404는
+`unavailable`에 표시되며 다음 실행에서 다시 확인합니다. `--symbols`의 기본 호가 통화는
+`USDT`입니다. 다른 호가 통화는 `--symbols BTC:ETHBTC`처럼 지정합니다.
+
+`--top N`은 [정적 USDT 목록](contracts/binance/binance-usdt-top.txt)에서 상위 N개
+대형 현물 페어를 선택합니다. 순서는 유지보수자가 정하며 실시간 거래대금 순위는 조회하지
+않습니다. 다운로드는 `data.binance.vision`의 공개 현물 1분봉 경로만 사용합니다.
+
+적재는 ZIP별 SHA-256과 행 수를 검증합니다. 완료 ZIP은 `load_manifest`를 기준으로
+건너뛰며, 일간과 월간 ZIP의 중복 분봉은 최초 적재값을 유지합니다. 실제 적재는 기존
+연구 저장소 연결을 사용합니다. 초기 대량 적재 후 압축을 켜려면 Goose의
+`0004_crypto_compression.sql`을 적용합니다.

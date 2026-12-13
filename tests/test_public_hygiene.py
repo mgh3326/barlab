@@ -16,6 +16,13 @@ CHECK = Path(__file__).resolve().parents[1] / "scripts" / "check_public.py"
         ("notebook-output", '{"cells":[{"outputs":[{"text":"synthetic"}]}]}'),
         ("html-embedded-data", '<script type="application/json">[1]</script>'),
     ],
+    ids=[
+        "secret",
+        "account-number",
+        "large-file",
+        "notebook-output",
+        "html-embedded-data",
+    ],
 )
 def test_hook_checks_staged_content_and_redacts_matches(tmp_path, rule, payload):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)

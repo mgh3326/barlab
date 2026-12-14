@@ -385,9 +385,7 @@ def _scan_symbol(
         handle: _Handle, state: str, decision_index: int, breakout_index: int | None
     ) -> None:
         average = _average_value(values, decision_index, liquidity_window)
-        if min_average_value > 0 and (
-            average is None or average < min_average_value
-        ):
+        if min_average_value > 0 and (average is None or average < min_average_value):
             return
         found.append(
             _pattern_record(
@@ -833,9 +831,7 @@ async def run(args: argparse.Namespace) -> int:
         max_cup_depth=max_depth,
         min_average_value=args.liquidity_floor,
     )
-    summary = summarize_patterns(
-        detected, market=args.market, timeframe=args.timeframe
-    )
+    summary = summarize_patterns(detected, market=args.market, timeframe=args.timeframe)
     selected = detected
     if args.state != "all":
         selected = detected.filter(pl.col("state") == args.state)
@@ -849,7 +845,9 @@ async def run(args: argparse.Namespace) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--market", choices=("kr", "us", "upbit", "binance"), required=True)
+    parser.add_argument(
+        "--market", choices=("kr", "us", "upbit", "binance"), required=True
+    )
     parser.add_argument("--timeframe", choices=("1d", "4h", "1h"), required=True)
     parser.add_argument("--since", type=date.fromisoformat, default=None)
     parser.add_argument(

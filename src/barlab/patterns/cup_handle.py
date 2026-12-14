@@ -18,7 +18,9 @@ import asyncio
 import heapq
 import math
 import os
+import statistics
 import sys
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -81,6 +83,13 @@ SUMMARY_SCHEMA = {
     "completed_patterns": pl.Int64,
     "positive_return_20_share": pl.Float64,
     "median_return_20": pl.Float64,
+    "dropped_invalid_bars": pl.Int64,
+    "symbols_with_invalid_bars": pl.Int64,
+    "symbols_skipped": pl.Int64,
+    "skip_reason": pl.String,
+    "baseline_median_return_20": pl.Float64,
+    "excess_median_return_20": pl.Float64,
+    "baseline_reason": pl.String,
 }
 
 _INTERVALS = {
@@ -112,6 +121,18 @@ class _Handle:
     right_price: float
     low_index: int
     low_price: float
+
+
+@dataclass
+class DetectionRun:
+    """Detector output plus the market-level counts the summary reports."""
+
+    patterns: pl.DataFrame
+    bars: pl.DataFrame
+    dropped_invalid_bars: int
+    symbols_with_invalid_bars: int
+    symbols_skipped: int
+    skip_reason: str | None
 
 
 def _as_utc(value: object) -> datetime:
@@ -146,25 +167,35 @@ def _nonnegative(value: object, name: str) -> float:
     return number
 
 
-def canonical_bars(bars: pl.DataFrame) -> pl.DataFrame:
-    """Validate, sort and de-duplicate canonical bars.
+def _clean_canonical_bars(
+    bars: pl.DataFrame,
+) -> tuple[pl.DataFrame, int, set[str]]:
+    """Validate, sort and de-duplicate canonical bars, dropping invalid rows.
 
-    Rows with duplicate ``(symbol, time)`` keep the first row in sorted input
-    order. Prices must be positive; volume and traded value may be zero.
+    A bar is invalid when any canonical field fails validation: OHLC must be
+    finite and positive, volume and traded value finite and non-negative, and
+    the timestamp must parse. Invalid rows are dropped per symbol rather than
+    aborting the run. Rows with duplicate ``(symbol, time)`` keep the first
+    valid row in sorted input order.
+
+    Returns the clean frame, the number of dropped rows, and the set of
+    symbols that contributed at least one dropped row.
     """
     missing = [name for name in BAR_COLUMNS if name not in bars.columns]
     if missing:
         raise ValueError(f"bars missing required columns: {', '.join(missing)}")
-    ordered = (
-        bars.select(*BAR_COLUMNS)
-        .sort("symbol", "time", maintain_order=True)
-        .unique(subset=["symbol", "time"], keep="first", maintain_order=True)
-    )
+    ordered = bars.select(*BAR_COLUMNS).sort("symbol", "time", maintain_order=True)
     rows: list[dict[str, object]] = []
+    # Sorted input makes duplicate (symbol, time) rows adjacent, so the first
+    # valid row of each key is kept by tracking only the previous key.
+    previous_key: tuple[str, datetime] | None = None
+    dropped = 0
+    dropped_symbols: set[str] = set()
     for row in ordered.iter_rows(named=True):
-        rows.append(
-            {
-                "symbol": str(row["symbol"]),
+        symbol = str(row["symbol"])
+        try:
+            cleaned = {
+                "symbol": symbol,
                 "time": _as_utc(row["time"]),
                 "open": _positive(row["open"], "open"),
                 "high": _positive(row["high"], "high"),
@@ -173,21 +204,47 @@ def canonical_bars(bars: pl.DataFrame) -> pl.DataFrame:
                 "volume": _nonnegative(row["volume"], "volume"),
                 "value": _nonnegative(row["value"], "value"),
             }
-        )
+        except (TypeError, ValueError):
+            dropped += 1
+            dropped_symbols.add(symbol)
+            continue
+        key = (symbol, cleaned["time"])
+        if key == previous_key:
+            continue
+        previous_key = key
+        rows.append(cleaned)
     if not rows:
-        return pl.DataFrame(
-            schema={
-                "symbol": pl.String,
-                "time": pl.Datetime("us", "UTC"),
-                "open": pl.Float64,
-                "high": pl.Float64,
-                "low": pl.Float64,
-                "close": pl.Float64,
-                "volume": pl.Float64,
-                "value": pl.Float64,
-            }
+        return (
+            pl.DataFrame(
+                schema={
+                    "symbol": pl.String,
+                    "time": pl.Datetime("us", "UTC"),
+                    "open": pl.Float64,
+                    "high": pl.Float64,
+                    "low": pl.Float64,
+                    "close": pl.Float64,
+                    "volume": pl.Float64,
+                    "value": pl.Float64,
+                }
+            ),
+            dropped,
+            dropped_symbols,
         )
-    return pl.DataFrame(rows).sort("symbol", "time", maintain_order=True)
+    return (
+        pl.DataFrame(rows).sort("symbol", "time", maintain_order=True),
+        dropped,
+        dropped_symbols,
+    )
+
+
+def canonical_bars(bars: pl.DataFrame) -> pl.DataFrame:
+    """Validate, sort and de-duplicate canonical bars.
+
+    Bars that fail field validation are dropped; see
+    :func:`_clean_canonical_bars` for the invalid-bar rule.
+    """
+    frame, _, _ = _clean_canonical_bars(bars)
+    return frame
 
 
 def resample_minute_bars(
@@ -653,6 +710,143 @@ def _validate_rules(
         raise ValueError("prior_advance_bars must be positive")
 
 
+def _deduplicate_right_lip(records: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Keep one pattern per (symbol, right-lip bar).
+
+    Several left-lip candidates can share one right-lip bar; the survivor is
+    the candidate whose right/left price ratio is closest to 1, with ties
+    going to the earlier left lip.
+    """
+    best: dict[tuple[str, object], tuple[float, object, int]] = {}
+    for position, record in enumerate(records):
+        key = (str(record["symbol"]), record["right_date"])
+        gap = abs(record["right_price"] / record["left_price"] - 1.0)
+        current = best.get(key)
+        if current is None or (gap, record["left_date"], position) < (
+            current[0],
+            current[1],
+            current[2],
+        ):
+            best[key] = (gap, record["left_date"], position)
+    survivors = {item[2] for item in best.values()}
+    return [record for position, record in enumerate(records) if position in survivors]
+
+
+def detect_patterns_detailed(
+    bars: pl.DataFrame,
+    *,
+    timeframe: str = "1d",
+    state: str = "all",
+    left_lip_lookback: int = 5,
+    min_cup_depth: float = 0.12,
+    max_cup_depth: float = 0.45,
+    lip_tolerance: float = 0.05,
+    bottom_min_position: float = 0.20,
+    bottom_max_position: float = 0.80,
+    min_cup_bars: int = 25,
+    min_handle_bars: int = 3,
+    max_handle_bars: int = 25,
+    min_handle_depth: float = 0.03,
+    max_handle_depth: float = 0.15,
+    liquidity_window: int = 20,
+    min_average_value: float = 0.0,
+    prior_advance_min: float = 0.25,
+    prior_advance_bars: int = 120,
+    include_rejected: bool = False,
+    forward_windows: Sequence[int] = (5, 10, 20),
+    drawdown_window: int = 20,
+) -> DetectionRun:
+    """Detect patterns and report the market-level cleaning counts.
+
+    Same contract as :func:`detect_patterns`, additionally returning the
+    cleaned canonical bars (the baseline universe) and the counts of dropped
+    invalid bars and skipped too-short symbols.
+    """
+    if state not in {"forming", "completed", "all"}:
+        raise ValueError("state must be forming, completed or all")
+    if sorted(forward_windows) != [5, 10, 20]:
+        raise ValueError("forward_windows must be the contract windows (5, 10, 20)")
+    _validate_rules(
+        left_lip_lookback,
+        min_cup_depth,
+        max_cup_depth,
+        lip_tolerance,
+        bottom_min_position,
+        bottom_max_position,
+        min_cup_bars,
+        min_handle_bars,
+        max_handle_bars,
+        min_handle_depth,
+        max_handle_depth,
+        liquidity_window,
+        min_average_value,
+        prior_advance_min,
+        prior_advance_bars,
+    )
+    canonical, dropped_invalid, dropped_symbols = _clean_canonical_bars(bars)
+    # A series shorter than this cannot contain even the smallest allowed
+    # cup plus handle, so scanning it cannot produce a pattern.
+    min_symbol_bars = left_lip_lookback + min_cup_bars + min_handle_bars
+    records: list[dict[str, object]] = []
+    symbols_skipped = 0
+    present_symbols: set[str] = set()
+    if not canonical.is_empty():
+        for key, group in canonical.group_by("symbol", maintain_order=True):
+            symbol = key[0] if isinstance(key, tuple) else key
+            symbol = str(symbol)
+            present_symbols.add(symbol)
+            rows = list(group.iter_rows(named=True))
+            if len(rows) < min_symbol_bars:
+                symbols_skipped += 1
+                continue
+            records.extend(
+                _scan_symbol(
+                    rows,
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    left_lip_lookback=left_lip_lookback,
+                    min_cup_depth=min_cup_depth,
+                    max_cup_depth=max_cup_depth,
+                    lip_tolerance=lip_tolerance,
+                    bottom_min_position=bottom_min_position,
+                    bottom_max_position=bottom_max_position,
+                    min_cup_bars=min_cup_bars,
+                    min_handle_bars=min_handle_bars,
+                    max_handle_bars=max_handle_bars,
+                    min_handle_depth=min_handle_depth,
+                    max_handle_depth=max_handle_depth,
+                    liquidity_window=liquidity_window,
+                    min_average_value=min_average_value,
+                    prior_advance_min=prior_advance_min,
+                    prior_advance_bars=prior_advance_bars,
+                    include_rejected=include_rejected,
+                    forward_windows=forward_windows,
+                    drawdown_window=drawdown_window,
+                )
+            )
+    # A symbol whose every bar was invalid has an empty remaining series; it
+    # is too short by the same rule even though it has no group to scan.
+    symbols_skipped += len(dropped_symbols - present_symbols)
+    skip_reason = "too_short" if symbols_skipped else None
+    if state != "all":
+        records = [record for record in records if record["state"] == state]
+    records = _deduplicate_right_lip(records)
+    if not records:
+        patterns = pl.DataFrame(schema=PATTERN_SCHEMA)
+    else:
+        patterns = pl.DataFrame(records, schema=PATTERN_SCHEMA).sort(
+            "symbol", "decision_date", "left_date", maintain_order=True
+        )
+    return DetectionRun(
+        patterns=patterns,
+        bars=canonical,
+        dropped_invalid_bars=dropped_invalid,
+        symbols_with_invalid_bars=len(dropped_symbols),
+        symbols_skipped=symbols_skipped,
+        skip_reason=skip_reason,
+    )
+
+
 def detect_patterns(
     bars: pl.DataFrame,
     *,
@@ -685,74 +879,111 @@ def detect_patterns(
     outcome columns for already-completed breakouts. Geometry that passes the
     cup and handle rules but fails the prior-uptrend rule is omitted unless
     ``include_rejected`` is true, in which case it is reported as
-    ``rejected_prior_downtrend``.
+    ``rejected_prior_downtrend``. Invalid bars are dropped per symbol, one
+    pattern survives per (symbol, right-lip bar), and symbols whose remaining
+    series is too short are skipped; see :func:`detect_patterns_detailed` for
+    the market-level counts.
     """
-    if state not in {"forming", "completed", "all"}:
-        raise ValueError("state must be forming, completed or all")
-    if sorted(forward_windows) != [5, 10, 20]:
-        raise ValueError("forward_windows must be the contract windows (5, 10, 20)")
-    _validate_rules(
-        left_lip_lookback,
-        min_cup_depth,
-        max_cup_depth,
-        lip_tolerance,
-        bottom_min_position,
-        bottom_max_position,
-        min_cup_bars,
-        min_handle_bars,
-        max_handle_bars,
-        min_handle_depth,
-        max_handle_depth,
-        liquidity_window,
-        min_average_value,
-        prior_advance_min,
-        prior_advance_bars,
-    )
-    canonical = canonical_bars(bars)
-    if canonical.is_empty():
-        return pl.DataFrame(schema=PATTERN_SCHEMA)
-    records: list[dict[str, object]] = []
-    for key, group in canonical.group_by("symbol", maintain_order=True):
+    return detect_patterns_detailed(
+        bars,
+        timeframe=timeframe,
+        state=state,
+        left_lip_lookback=left_lip_lookback,
+        min_cup_depth=min_cup_depth,
+        max_cup_depth=max_cup_depth,
+        lip_tolerance=lip_tolerance,
+        bottom_min_position=bottom_min_position,
+        bottom_max_position=bottom_max_position,
+        min_cup_bars=min_cup_bars,
+        min_handle_bars=min_handle_bars,
+        max_handle_bars=max_handle_bars,
+        min_handle_depth=min_handle_depth,
+        max_handle_depth=max_handle_depth,
+        liquidity_window=liquidity_window,
+        min_average_value=min_average_value,
+        prior_advance_min=prior_advance_min,
+        prior_advance_bars=prior_advance_bars,
+        include_rejected=include_rejected,
+        forward_windows=forward_windows,
+        drawdown_window=drawdown_window,
+    ).patterns
+
+
+def _symbol_series(
+    bars: pl.DataFrame, *, need_values: bool
+) -> dict[str, tuple[list[datetime], list[float], list[float] | None]]:
+    """Per-symbol (times, closes, values) lists from cleaned canonical bars."""
+    series: dict[str, tuple[list[datetime], list[float], list[float] | None]] = {}
+    for key, group in bars.group_by("symbol", maintain_order=True):
         symbol = key[0] if isinstance(key, tuple) else key
-        rows = list(group.iter_rows(named=True))
-        records.extend(
-            _scan_symbol(
-                rows,
-                symbol=str(symbol),
-                timeframe=timeframe,
-                left_lip_lookback=left_lip_lookback,
-                min_cup_depth=min_cup_depth,
-                max_cup_depth=max_cup_depth,
-                lip_tolerance=lip_tolerance,
-                bottom_min_position=bottom_min_position,
-                bottom_max_position=bottom_max_position,
-                min_cup_bars=min_cup_bars,
-                min_handle_bars=min_handle_bars,
-                max_handle_bars=max_handle_bars,
-                min_handle_depth=min_handle_depth,
-                max_handle_depth=max_handle_depth,
-                liquidity_window=liquidity_window,
-                min_average_value=min_average_value,
-                prior_advance_min=prior_advance_min,
-                prior_advance_bars=prior_advance_bars,
-                include_rejected=include_rejected,
-                forward_windows=forward_windows,
-                drawdown_window=drawdown_window,
-            )
-        )
-    if state != "all":
-        records = [record for record in records if record["state"] == state]
-    if not records:
-        return pl.DataFrame(schema=PATTERN_SCHEMA)
-    return pl.DataFrame(records, schema=PATTERN_SCHEMA).sort(
-        "symbol", "decision_date", "left_date", maintain_order=True
-    )
+        rows = group.iter_rows(named=True)
+        times: list[datetime] = []
+        closes: list[float] = []
+        values: list[float] | None = [] if need_values else None
+        for row in rows:
+            times.append(row["time"])
+            closes.append(float(row["close"]))
+            if values is not None:
+                values.append(float(row["value"]))
+        series[str(symbol)] = (times, closes, values)
+    return series
+
+
+def _baseline_return_20(
+    series: dict[str, tuple[list[datetime], list[float], list[float] | None]],
+    moment: datetime,
+    *,
+    liquidity_window: int,
+    min_average_value: float,
+    window: int = 20,
+) -> float | None:
+    """Equal-weight mean 20-bar forward return at ``moment`` across symbols.
+
+    A symbol is eligible when it has a bar at exactly ``moment``, passes the
+    same liquidity floor the detector applies at a decision bar, and has
+    ``window`` bars after it. The return uses only bars up to ``moment`` plus
+    ``window``, the same span the pattern's own forward return uses.
+    """
+    total = 0.0
+    count = 0
+    for times, closes, values in series.values():
+        position = bisect_left(times, moment)
+        if position >= len(times) or times[position] != moment:
+            continue
+        if min_average_value > 0:
+            if values is None:
+                continue
+            average = _average_value(values, position, liquidity_window)
+            if average is None or average < min_average_value:
+                continue
+        target = position + window
+        if target >= len(closes):
+            continue
+        total += closes[target] / closes[position] - 1.0
+        count += 1
+    if count == 0:
+        return None
+    return total / count
 
 
 def summarize_patterns(
-    patterns: pl.DataFrame, *, market: str, timeframe: str
+    patterns: pl.DataFrame,
+    *,
+    market: str,
+    timeframe: str,
+    run: DetectionRun,
+    liquidity_window: int = 20,
+    min_average_value: float = 0.0,
 ) -> pl.DataFrame:
-    """The descriptive per-run summary required by the CLI contract."""
+    """The descriptive per-run summary required by the CLI contract.
+
+    ``run`` is the :class:`DetectionRun` that produced ``patterns``; its
+    cleaned bars are the baseline universe and its counts fill the
+    invalid-bar and skipped-symbol columns. The baseline compares each
+    completed pattern's 20-bar forward return with the equal-weight average
+    of every eligible symbol's 20-bar forward return from the same breakout
+    date under the same liquidity floor.
+    """
     completed = patterns.filter(pl.col("state") == "completed")
     returns = completed["forward_return_20"].drop_nulls()
     count = completed.height
@@ -761,6 +992,38 @@ def summarize_patterns(
     if len(returns):
         positive_share = sum(1 for value in returns if value > 0) / len(returns)
         median = float(returns.median())
+
+    evaluated = completed.filter(pl.col("forward_return_20").is_not_null())
+    baseline_values: list[float] = []
+    excess_values: list[float] = []
+    baseline_reason = None
+    if evaluated.height == 0:
+        baseline_reason = (
+            "no_completed_patterns" if count == 0 else "no_forward_return_20"
+        )
+    else:
+        series = _symbol_series(run.bars, need_values=min_average_value > 0)
+        breakout_dates = sorted(
+            {row["breakout_date"] for row in evaluated.iter_rows(named=True)}
+        )
+        baselines = {
+            moment: _baseline_return_20(
+                series,
+                moment,
+                liquidity_window=liquidity_window,
+                min_average_value=min_average_value,
+            )
+            for moment in breakout_dates
+        }
+        for row in evaluated.iter_rows(named=True):
+            baseline = baselines[row["breakout_date"]]
+            if baseline is None:
+                continue
+            baseline_values.append(baseline)
+            excess_values.append(row["forward_return_20"] - baseline)
+        if not baseline_values:
+            baseline_reason = "no_eligible_baseline_symbols"
+
     return pl.DataFrame(
         [
             {
@@ -769,6 +1032,19 @@ def summarize_patterns(
                 "completed_patterns": count,
                 "positive_return_20_share": positive_share,
                 "median_return_20": median,
+                "dropped_invalid_bars": run.dropped_invalid_bars,
+                "symbols_with_invalid_bars": run.symbols_with_invalid_bars,
+                "symbols_skipped": run.symbols_skipped,
+                "skip_reason": run.skip_reason,
+                "baseline_median_return_20": (
+                    float(statistics.median(baseline_values))
+                    if baseline_values
+                    else None
+                ),
+                "excess_median_return_20": (
+                    float(statistics.median(excess_values)) if excess_values else None
+                ),
+                "baseline_reason": baseline_reason,
             }
         ],
         schema=SUMMARY_SCHEMA,
@@ -948,7 +1224,7 @@ def _write_csv(frame: pl.DataFrame, target: Path | None) -> None:
 async def run(args: argparse.Namespace) -> int:
     bars = await load_bars(args.market, args.timeframe, args.since)
     max_depth = 0.50 if args.market in {"upbit", "binance"} else 0.45
-    detected = detect_patterns(
+    detection = detect_patterns_detailed(
         bars,
         timeframe=args.timeframe,
         state="all",
@@ -956,7 +1232,14 @@ async def run(args: argparse.Namespace) -> int:
         min_average_value=args.liquidity_floor,
         include_rejected=args.include_rejected,
     )
-    summary = summarize_patterns(detected, market=args.market, timeframe=args.timeframe)
+    detected = detection.patterns
+    summary = summarize_patterns(
+        detected,
+        market=args.market,
+        timeframe=args.timeframe,
+        run=detection,
+        min_average_value=args.liquidity_floor,
+    )
     selected = detected
     if args.state != "all":
         selected = detected.filter(pl.col("state") == args.state)

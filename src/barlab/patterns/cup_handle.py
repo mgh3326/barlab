@@ -230,15 +230,21 @@ def resample_minute_bars(
         )
         .sort("symbol", "time")
     )
-    latest = bars.group_by("symbol").agg(pl.col("time").max().alias("latest_minute"))
+    bounds = bars.group_by("symbol").agg(
+        pl.col("time").min().alias("first_minute"),
+        pl.col("time").max().alias("latest_minute"),
+    )
     width = pl.duration(days=duration.days, seconds=duration.seconds)
     return (
-        grouped.join(latest, on="symbol", how="left")
+        grouped.join(bounds, on="symbol", how="left")
         .filter(
-            pl.col("time") + width
-            <= pl.col("latest_minute") + pl.duration(minutes=1)
+            (pl.col("first_minute") <= pl.col("time"))
+            & (
+                pl.col("time") + width
+                <= pl.col("latest_minute") + pl.duration(minutes=1)
+            )
         )
-        .drop("latest_minute")
+        .drop("first_minute", "latest_minute")
     )
 
 
@@ -707,7 +713,7 @@ _RESEARCH_RESAMPLE_SQL = """
         FROM buckets
         GROUP BY symbol, time
     ), bounds AS (
-        SELECT symbol, max(time_utc) AS latest_minute
+        SELECT symbol, min(time_utc) AS first_minute, max(time_utc) AS latest_minute
         FROM minutes
         GROUP BY symbol
     )
@@ -715,7 +721,8 @@ _RESEARCH_RESAMPLE_SQL = """
            aggregated.low, aggregated.close, aggregated.volume, aggregated.value
     FROM aggregated
     JOIN bounds USING (symbol)
-    WHERE aggregated.time + $4::interval
+    WHERE bounds.first_minute <= aggregated.time
+      AND aggregated.time + $4::interval
           <= bounds.latest_minute + interval '1 minute'
       AND ($3::timestamptz IS NULL OR aggregated.time >= $3)
     ORDER BY aggregated.symbol, aggregated.time
@@ -798,11 +805,13 @@ async def _read_research_crypto(
 
 async def load_bars(market: str, timeframe: str, since: date | None) -> pl.DataFrame:
     """Load canonical bars through the selected read-only boundary."""
-    if market in {"kr", "us", "upbit"} and timeframe == "1d":
+    if market in {"kr", "us"}:
+        if timeframe != "1d":
+            raise ValueError(f"{market} {timeframe} is outside this task's data scope")
+        return await _read_pi_daily(market, since)
+    if market == "upbit" and timeframe == "1d":
         return await _read_pi_daily(market, since)
     if market in {"binance", "upbit"} and timeframe in {"1d", "4h", "1h"}:
-        return await _read_research_crypto(market, timeframe, since)
-    if market == "binance" and timeframe == "1d":
         return await _read_research_crypto(market, timeframe, since)
     raise ValueError(f"{market} {timeframe} is outside this task's data scope")
 

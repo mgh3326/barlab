@@ -192,3 +192,24 @@ def test_daily_sql_is_read_only_select() -> None:
         assert "UPDATE" not in words
         assert "DELETE" not in words
         assert "MERGE" not in words
+
+
+def test_resample_drops_a_leading_partial_bucket() -> None:
+    start = datetime(2024, 1, 1, 1, 37, tzinfo=UTC)
+    rows = []
+    for minute in range(4 * 60):
+        price = float(100 + minute)
+        rows.append(
+            {
+                "symbol": "BTCUSDT",
+                "time": start + timedelta(minutes=minute),
+                "open": price,
+                "high": price + 1,
+                "low": price - 1,
+                "close": price,
+                "volume": 1.0,
+                "value": price,
+            }
+        )
+    result = cup_handle.resample_minute_bars(pl.DataFrame(rows), "4h")
+    assert result.is_empty()

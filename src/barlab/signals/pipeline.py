@@ -263,8 +263,13 @@ _OFFICIAL_SCHEMA = {
 
 
 def bars_frame(records: Sequence[Any]) -> pl.DataFrame:
-    """``kr_candles_1d`` rows as a frame with a KST ``session`` column."""
-    df = pl.DataFrame(records, schema=_BARS_SCHEMA, orient="row")
+    """``kr_candles_1d`` rows as a frame with a KST ``session`` column.
+
+    ``records`` are asyncpg ``Record`` objects (or plain row sequences in
+    tests). A ``Record`` is not a ``collections.abc.Sequence``, so it is
+    materialized as a tuple before the frame build.
+    """
+    df = pl.DataFrame([tuple(r) for r in records], schema=_BARS_SCHEMA, orient="row")
     return df.with_columns(
         pl.col("time").dt.convert_time_zone(KST_ZONE).dt.date().alias("session")
     ).sort("symbol", "session")
@@ -272,10 +277,10 @@ def bars_frame(records: Sequence[Any]) -> pl.DataFrame:
 
 def official_frame(records: Sequence[Any]) -> pl.DataFrame:
     """``krx_official_daily`` rows confirmed after their session only."""
-    df = pl.DataFrame(records, schema=_OFFICIAL_SCHEMA, orient="row")
-    received_kst = (
-        pl.col("first_received_at").dt.convert_time_zone(KST_ZONE).dt.date()
+    df = pl.DataFrame(
+        [tuple(r) for r in records], schema=_OFFICIAL_SCHEMA, orient="row"
     )
+    received_kst = pl.col("first_received_at").dt.convert_time_zone(KST_ZONE).dt.date()
     # AT keys evidence by (symbol, session_date), last row wins.
     return df.filter(received_kst > pl.col("session_date")).unique(
         subset=["symbol", "session_date"], keep="last", maintain_order=True
@@ -298,9 +303,7 @@ async def load_frames(
         if symbols
         else []
     )
-    official = official_frame(
-        await conn.fetch(_OFFICIAL_SQL, sessions[0], day)
-    )
+    official = official_frame(await conn.fetch(_OFFICIAL_SQL, sessions[0], day))
     return universe, bars, official
 
 
@@ -346,6 +349,7 @@ def assemble_universe(
 
         def get(name: str) -> Any:
             return row[pos[name]]
+
         symbol = get("symbol")
         session = get("session")
         opening = _to_decimal(get("open"))

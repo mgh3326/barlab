@@ -98,9 +98,7 @@ async def connect_writer() -> Any:
         raise ConnectionError("pi write database connection failed") from None
 
 
-async def ensure_definitions(
-    conn: Any, definitions: Mapping[str, Definition]
-) -> None:
+async def ensure_definitions(conn: Any, definitions: Mapping[str, Definition]) -> None:
     """Insert missing definitions and refuse any whose stored content differs."""
     for definition in definitions.values():
         await conn.execute(
@@ -186,8 +184,7 @@ async def write_run(
     async with conn.transaction():
         await ensure_definitions(conn, plan.definitions)
         versions = {
-            name: definition.version
-            for name, definition in plan.definitions.items()
+            name: definition.version for name, definition in plan.definitions.items()
         }
         run_id, computed_at = await insert_run(
             conn,
@@ -208,6 +205,4 @@ async def write_run(
             definition_versions=versions,
             events=plan.result.events,
         )
-    return RunWritten(
-        run_id=run_id, computed_at=computed_at, events_inserted=inserted
-    )
+    return RunWritten(run_id=run_id, computed_at=computed_at, events_inserted=inserted)

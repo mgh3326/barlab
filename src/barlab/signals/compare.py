@@ -90,7 +90,10 @@ async def compare_session(conn: Any, plan: RunPlan, day: date) -> dict[str, Any]
                 }
         stored_und = _json(latest["undeterminable"])
         und_diffs = {
-            signal: {"stored": stored_und.get(signal), "planned": plan.result.undeterminable.get(signal)}
+            signal: {
+                "stored": stored_und.get(signal),
+                "planned": plan.result.undeterminable.get(signal),
+            }
             for signal in set(stored_und) | set(plan.result.undeterminable)
             if stored_und.get(signal) != plan.result.undeterminable.get(signal)
         }

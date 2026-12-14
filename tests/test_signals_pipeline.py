@@ -302,3 +302,77 @@ def test_the_session_window_covers_the_deepest_anchor() -> None:
     assert len(window) == 255
     assert window[-1] == date(2026, 12, 7)
     assert window[0] <= date(2025, 12, 7)
+
+
+class _RecordRow:
+    """asyncpg.Record shape: ``__getitem__``/``__iter__``, not a ``Sequence``."""
+
+    def __init__(self, keys: tuple[str, ...], values: tuple) -> None:
+        self._keys = keys
+        self._values = values
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            return self._values[self._keys.index(key)]
+        return self._values[key]
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+
+class _FakeConn:
+    """Answers the three loader queries with Record-like rows."""
+
+    def __init__(self, universe, bars, officials):
+        self._answers = [universe, bars, officials]
+        self.calls = 0
+
+    async def fetch(self, sql, *args):
+        rows = self._answers[self.calls]
+        self.calls += 1
+        return rows
+
+
+_UKEYS = ("symbol", "exchange", "krx_trading_suspended", "delist_date")
+_BKEYS = (
+    "symbol",
+    "time",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "first_received_at",
+    "ingested_at",
+)
+
+
+def _rec(keys, values):
+    return _RecordRow(keys, tuple(values))
+
+
+def test_load_frames_accepts_record_rows_not_sequences() -> None:
+    import asyncio
+
+    sessions = pipeline.session_window(DAY)
+    ingested = _kst(DAY + timedelta(days=1), 7, 10)
+    conn = _FakeConn(
+        universe=[_rec(_UKEYS, _universe().values())],
+        bars=[_rec(_BKEYS, _bar(day, ingested)) for day in sessions],
+        officials=[],
+    )
+    universe, bars, official = asyncio.run(pipeline.load_frames(conn, sessions, DAY))
+    assert len(universe) == 1
+    assert bars.height == len(sessions) and official.height == 0
+    inputs, _ = pipeline.assemble_universe(universe, bars, official, DAY)
+    bar = inputs[0].bars[DAY]
+    assert bar.settled and bar.close == Decimal("100")
+
+
+def test_frame_builders_materialize_non_sequence_rows() -> None:
+    ingested = _kst(DAY + timedelta(days=1), 7, 10)
+    bars = pipeline.bars_frame([_rec(_BKEYS, _bar(DAY, ingested))])
+    assert bars.height == 1 and bars["session"].to_list() == [DAY]

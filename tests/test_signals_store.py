@@ -102,9 +102,7 @@ def _plan(events: list[Event]) -> RunPlan:
 
 def test_definitions_run_and_events_write_in_one_transaction() -> None:
     conn = FakeConn()
-    plan = _plan(
-        [Event("005930", "vol", "surge", {"close": "100", "ratio": "2.0000"})]
-    )
+    plan = _plan([Event("005930", "vol", "surge", {"close": "100", "ratio": "2.0000"})])
     written = asyncio.run(store.write_run(conn, plan, universe_basis=UNIVERSE_BASIS))
     assert conn.commits == 1 and conn.rollbacks == 0
     assert written.run_id == 42 and written.computed_at == COMPUTED

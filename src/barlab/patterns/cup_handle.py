@@ -173,10 +173,11 @@ def _clean_canonical_bars(
     """Validate, sort and de-duplicate canonical bars, dropping invalid rows.
 
     A bar is invalid when any canonical field fails validation: OHLC must be
-    finite and positive, volume and traded value finite and non-negative, and
-    the timestamp must parse. Invalid rows are dropped per symbol rather than
-    aborting the run. Rows with duplicate ``(symbol, time)`` keep the first
-    valid row in sorted input order.
+    finite and positive with open and close inside the high-low range,
+    volume and traded value finite and non-negative, and the timestamp must
+    parse. Invalid rows are dropped per symbol rather than aborting the run.
+    Rows with duplicate ``(symbol, time)`` keep the first valid row in sorted
+    input order.
 
     Returns the clean frame, the number of dropped rows, and the set of
     symbols that contributed at least one dropped row.
@@ -204,6 +205,11 @@ def _clean_canonical_bars(
                 "volume": _nonnegative(row["volume"], "volume"),
                 "value": _nonnegative(row["value"], "value"),
             }
+            if not (
+                cleaned["low"] <= cleaned["open"] <= cleaned["high"]
+                and cleaned["low"] <= cleaned["close"] <= cleaned["high"]
+            ):
+                raise ValueError("bar OHLC range is inconsistent")
         except (TypeError, ValueError):
             dropped += 1
             dropped_symbols.add(symbol)
@@ -715,20 +721,20 @@ def _deduplicate_right_lip(records: list[dict[str, object]]) -> list[dict[str, o
 
     Several left-lip candidates can share one right-lip bar; the survivor is
     the candidate whose right/left price ratio is closest to 1, with ties
-    going to the earlier left lip.
+    going to the earlier left lip. ``rejected_prior_downtrend`` rows are
+    diagnostics: they never displace a forming or completed candidate for the
+    same right-lip bar.
     """
-    best: dict[tuple[str, object], tuple[float, object, int]] = {}
+    best: dict[tuple[str, object], tuple[bool, float, object, int]] = {}
     for position, record in enumerate(records):
         key = (str(record["symbol"]), record["right_date"])
+        diagnostic = record["state"] == "rejected_prior_downtrend"
         gap = abs(record["right_price"] / record["left_price"] - 1.0)
+        rank = (diagnostic, gap, record["left_date"], position)
         current = best.get(key)
-        if current is None or (gap, record["left_date"], position) < (
-            current[0],
-            current[1],
-            current[2],
-        ):
-            best[key] = (gap, record["left_date"], position)
-    survivors = {item[2] for item in best.values()}
+        if current is None or rank < current:
+            best[key] = rank
+    survivors = {rank[3] for rank in best.values()}
     return [record for position, record in enumerate(records) if position in survivors]
 
 

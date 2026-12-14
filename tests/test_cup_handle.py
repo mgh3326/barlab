@@ -263,16 +263,20 @@ def test_resample_drops_a_leading_partial_bucket() -> None:
     assert result.is_empty()
 
 
-def _two_lip_series() -> tuple[list[float], list[float], list[float]]:
-    """Two left lips (120 @100, 140 @94.5) sharing the right-lip bar 165 @97.
+def _two_lip_series(
+    first_left: float = 100.0,
+) -> tuple[list[float], list[float], list[float]]:
+    """Two left lips (120, 140 @94.5) sharing the right-lip bar 165 @97.
 
     The flat 79-price prior history keeps every pre-120 high below the prior
     five-bar maximum, so no stray cup forms. Both cups complete on the close
-    above 97 at bar 168.
+    above 97 at bar 168. ``first_left`` sets the first lip's price; 98 makes
+    its prior advance 98/78.5-1 < 0.25 so it is rejected while the 94.5 cup
+    stays valid.
     """
     closes = (
         [79.0] * 120
-        + [98.0]
+        + [first_left - 2.0]
         + [90.0] * 19
         + [93.0]
         + [87.0] * 24
@@ -283,7 +287,7 @@ def _two_lip_series() -> tuple[list[float], list[float], list[float]]:
     )
     highs = (
         [79.5] * 120
-        + [100.0]
+        + [first_left]
         + [90.0] * 19
         + [94.5]
         + [88.0] * 24
@@ -293,7 +297,7 @@ def _two_lip_series() -> tuple[list[float], list[float], list[float]]:
     )
     lows = (
         [78.5] * 120
-        + [97.0]
+        + [first_left - 3.0]
         + [85.0] * 11
         + [74.0]
         + [86.0] * 7
@@ -327,6 +331,18 @@ def test_invalid_bars_are_dropped_and_counted_in_the_summary() -> None:
     assert summary["symbols_skipped"] == 0
     assert summary["skip_reason"] is None
     assert summary["baseline_reason"] == "no_forward_return_20"
+
+
+def test_relational_invalid_bars_are_dropped_and_counted() -> None:
+    closes, highs, lows = _series()
+    highs[60] = 70.0
+    lows[61] = closes[61] + 1.0
+    detection = cup_handle.detect_patterns_detailed(_frame(closes, highs, lows))
+
+    assert detection.dropped_invalid_bars == 2
+    assert detection.symbols_with_invalid_bars == 1
+    assert detection.patterns.height == 1
+    assert detection.patterns.row(0, named=True)["state"] == "completed"
 
 
 def test_too_short_symbol_is_skipped_and_counted() -> None:
@@ -367,6 +383,17 @@ def test_shared_right_lip_keeps_candidate_closest_to_parity() -> None:
     assert row["right_price"] == 97.0
     assert row["right_date"] == datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=165)
     assert row["left_date"] == datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=140)
+
+
+def test_rejected_diagnostic_does_not_displace_completed_pattern() -> None:
+    closes, highs, lows = _two_lip_series(first_left=98.0)
+    result = _detect(_frame(closes, highs, lows), include_rejected=True)
+
+    assert result.height == 1
+    row = result.row(0, named=True)
+    assert row["state"] == "completed"
+    assert row["left_price"] == 94.5
+    assert row["right_price"] == 97.0
 
 
 def _universe_bars() -> pl.DataFrame:

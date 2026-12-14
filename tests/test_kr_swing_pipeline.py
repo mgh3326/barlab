@@ -28,7 +28,9 @@ def _kst(day: date, hour: int = 0, minute: int = 0) -> datetime:
     return datetime.combine(day, time(hour, minute), tzinfo=KST_TZ)
 
 
-def _universe(symbol: str, *, exchange: str = "KOSPI", suspended=False, delist_date=None):
+def _universe(
+    symbol: str, *, exchange: str = "KOSPI", suspended=False, delist_date=None
+):
     return {
         "symbol": symbol,
         "exchange": exchange,
@@ -63,7 +65,11 @@ def _series(symbol: str, *, rising: bool, value: str = "5000000000") -> list[dic
 
 
 def _bars_for(shapes: dict[str, bool]) -> list[dict]:
-    return [row for symbol, rising in shapes.items() for row in _series(symbol, rising=rising)]
+    return [
+        row
+        for symbol, rising in shapes.items()
+        for row in _series(symbol, rising=rising)
+    ]
 
 
 def _official(
@@ -220,11 +226,7 @@ async def test_complete_flat_collection_is_a_valid_empty_cohort() -> None:
 async def test_missing_window_session_skips_only_that_symbol() -> None:
     required = pipeline._trailing_sessions(DAY, rules.BREAKOUT_LOOKBACK + 1)
     gap = sorted(required)[100]
-    rows = [
-        row
-        for row in _bars_for({"000001": True})
-        if row["time"] != _kst(gap)
-    ]
+    rows = [row for row in _bars_for({"000001": True}) if row["time"] != _kst(gap)]
     reader = FakeReader(universe=[_universe("000001")], bars=rows)
     plan = await pipeline.plan_session(reader, DAY, run_day=DAY + timedelta(days=1))
     assert plan.records == ()
@@ -300,8 +302,12 @@ def test_forward_items_stop_at_run_date_gap_or_provisional_bar() -> None:
 
 def test_capture_after_the_entry_open_is_not_enterable() -> None:
     entry = date(2026, 4, 15)
-    assert pipeline.next_open_is_enterable(datetime(2026, 4, 15, 8, 30, tzinfo=KST_TZ), entry)
-    assert not pipeline.next_open_is_enterable(datetime(2026, 4, 15, 9, 30, tzinfo=KST_TZ), entry)
+    assert pipeline.next_open_is_enterable(
+        datetime(2026, 4, 15, 8, 30, tzinfo=KST_TZ), entry
+    )
+    assert not pipeline.next_open_is_enterable(
+        datetime(2026, 4, 15, 9, 30, tzinfo=KST_TZ), entry
+    )
 
 
 def test_label_plan_uses_stored_entry_and_only_unwritten_rows() -> None:
@@ -353,8 +359,14 @@ def test_commit_and_label_refusal_reasons_match_at() -> None:
     run = date(2026, 12, 7)
     previous = date(2026, 12, 4)
     assert commit_refusal(previous, run, previous) is None
-    assert commit_refusal(date(2026, 12, 3), run, previous) == "not_current_forward_session"
+    assert (
+        commit_refusal(date(2026, 12, 3), run, previous)
+        == "not_current_forward_session"
+    )
     assert commit_refusal(previous, run, None) == "calendar_unknown"
-    assert commit_refusal(date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 3)) == "before_forward_start"
+    assert (
+        commit_refusal(date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 3))
+        == "before_forward_start"
+    )
     assert label_refusal(date(2026, 12, 8), run) == "run_date_in_future"
     assert label_refusal(run, run) is None

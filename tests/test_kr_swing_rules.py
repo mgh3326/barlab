@@ -191,19 +191,25 @@ def test_first_touch_target_stop_and_same_bar_unresolved() -> None:
     quiet = [_bar(301 + i, "100") for i in range(18)]
     target_hit = _bar(319, "100", high="111", low="99")
     (first,) = [
-        r for r in rules.label(Decimal("100"), [entry_bar, *quiet, target_hit]) if r.kind == "first_touch"
+        r
+        for r in rules.label(Decimal("100"), [entry_bar, *quiet, target_hit])
+        if r.kind == "first_touch"
     ]
     assert first.touch_result == "target"
 
     both = _bar(319, "100", high="111", low="92")
     (unresolved,) = [
-        r for r in rules.label(Decimal("100"), [entry_bar, *quiet, both]) if r.kind == "first_touch"
+        r
+        for r in rules.label(Decimal("100"), [entry_bar, *quiet, both])
+        if r.kind == "first_touch"
     ]
     assert unresolved.touch_result == "unresolved"
 
     stop_hit = _bar(319, "100", high="101", low="92")
     (stopped,) = [
-        r for r in rules.label(Decimal("100"), [entry_bar, *quiet, stop_hit]) if r.kind == "first_touch"
+        r
+        for r in rules.label(Decimal("100"), [entry_bar, *quiet, stop_hit])
+        if r.kind == "first_touch"
     ]
     assert stopped.touch_result == "stop"
 
@@ -285,7 +291,9 @@ def test_random_decimal_fixtures_match_the_at_oracle_for_one_thousand_fields() -
             value = decimal_with_scale(
                 rng.randrange(1_000_000_000, 8_000_000_000), value_scale
             )
-            bars.append(_bar(index, str(close), high=str(high), low=str(low), value=str(value)))
+            bars.append(
+                _bar(index, str(close), high=str(high), low=str(low), value=str(value))
+            )
         metrics = window_metrics(bars)
         assert metrics is not None
         evaluation = rules.evaluation_from_windows(
@@ -312,7 +320,12 @@ def test_random_decimal_fixtures_match_the_at_oracle_for_one_thousand_fields() -
         ):
             expected = oracle[field]
             if isinstance(expected, Decimal):
-                assert actual[field] == str(expected), (case, field, actual[field], str(expected))
+                assert actual[field] == str(expected), (
+                    case,
+                    field,
+                    actual[field],
+                    str(expected),
+                )
             else:
                 assert actual[field] == expected, (case, field)
             compared += 1

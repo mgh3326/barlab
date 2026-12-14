@@ -195,7 +195,9 @@ async def write_record(conn: Any, rule_version: str, plan: Any) -> RecordWritten
 async def write_label_plans(
     conn: Any,
     plans: Sequence[Any],
-    publish: Callable[[Any, tuple[str, Decimal | None]], Sequence[tuple[OutcomeRow, datetime]]],
+    publish: Callable[
+        [Any, tuple[str, Decimal | None]], Sequence[tuple[OutcomeRow, datetime]]
+    ],
 ) -> int:
     """Store missing entry decisions and outcome rows in one transaction.
 

@@ -141,12 +141,18 @@ def _diff_rows(
         left = _canon_row(stored[key], fields)
         right = _canon_row(planned[key], fields)
         changes = [
-            {"field": field, "stored": _present(left[field]), "recomputed": _present(right[field])}
+            {
+                "field": field,
+                "stored": _present(left[field]),
+                "recomputed": _present(right[field]),
+            }
             for field in fields
             if left.get(field) != right.get(field)
         ]
         if changes:
-            differing.append({"key": list(key) if isinstance(key, tuple) else key, "fields": changes})
+            differing.append(
+                {"key": list(key) if isinstance(key, tuple) else key, "fields": changes}
+            )
         else:
             matched += 1
     return {
@@ -157,8 +163,12 @@ def _diff_rows(
         "missing_in_recompute": len(missing),
         "extra_in_recompute": len(extra),
         "differing_examples": differing[:EXAMPLES],
-        "missing_examples": [list(k) if isinstance(k, tuple) else k for k in missing[:EXAMPLES]],
-        "extra_examples": [list(k) if isinstance(k, tuple) else k for k in extra[:EXAMPLES]],
+        "missing_examples": [
+            list(k) if isinstance(k, tuple) else k for k in missing[:EXAMPLES]
+        ],
+        "extra_examples": [
+            list(k) if isinstance(k, tuple) else k for k in extra[:EXAMPLES]
+        ],
     }
 
 
@@ -219,7 +229,9 @@ def diff_signal_rows(
 
 
 async def compare_record(conn: Any, plan: SessionPlan, day: date) -> dict[str, Any]:
-    rows = [dict(row) for row in await conn.fetch(_STORED_SIGNALS, rules.RULE_VERSION, day)]
+    rows = [
+        dict(row) for row in await conn.fetch(_STORED_SIGNALS, rules.RULE_VERSION, day)
+    ]
     session_row = await conn.fetchrow(_STORED_SESSION, rules.RULE_VERSION, day)
     counts = None if session_row is None else _json(session_row["group_counts"])
     return diff_signal_rows(rows, plan, stored_group_counts=counts)

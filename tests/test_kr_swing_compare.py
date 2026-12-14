@@ -74,19 +74,27 @@ def test_record_diff_matches_a_stored_at_row_and_counts() -> None:
 def test_record_diff_reports_differing_missing_and_extra_rows() -> None:
     stored = _stored_record()
     stored["close"] = Decimal("101")
-    result = diff_signal_rows([stored], _plan(), stored_group_counts=dict(_plan().counts))
+    result = diff_signal_rows(
+        [stored], _plan(), stored_group_counts=dict(_plan().counts)
+    )
     assert result["match"] is False
     assert result["signals"]["differing"] == 1
     change = result["signals"]["differing_examples"][0]["fields"][0]
     assert change == {"field": "close", "stored": "101", "recomputed": "100"}
 
-    assert diff_signal_rows([], _plan(), stored_group_counts=dict(_plan().counts))[
-        "signals"
-    ]["extra_in_recompute"] == 1
+    assert (
+        diff_signal_rows([], _plan(), stored_group_counts=dict(_plan().counts))[
+            "signals"
+        ]["extra_in_recompute"]
+        == 1
+    )
     empty_plan = SessionPlan(session_date=DAY, records=(), counts=dict(_plan().counts))
-    assert diff_signal_rows([_stored_record()], empty_plan, stored_group_counts=dict(_plan().counts))[
-        "signals"
-    ]["missing_in_recompute"] == 1
+    assert (
+        diff_signal_rows(
+            [_stored_record()], empty_plan, stored_group_counts=dict(_plan().counts)
+        )["signals"]["missing_in_recompute"]
+        == 1
+    )
 
 
 def test_row_diff_normalizes_decimal_time_and_jsonb_values() -> None:
@@ -172,9 +180,15 @@ class LabelCompareReader:
         self.rows = rows
 
     async def fetch(self, sql, *args):
-        if sql.startswith("SELECT signal_id, kind, horizon FROM public.kr_swing_outcomes"):
+        if sql.startswith(
+            "SELECT signal_id, kind, horizon FROM public.kr_swing_outcomes"
+        ):
             return [
-                {"signal_id": r["signal_id"], "kind": r["kind"], "horizon": r["horizon"]}
+                {
+                    "signal_id": r["signal_id"],
+                    "kind": r["kind"],
+                    "horizon": r["horizon"],
+                }
                 for r in self.rows["outcomes"]
             ]
         if "FROM public.kr_swing_entries" in sql:
@@ -211,7 +225,9 @@ def _label_fixture():
     stored_outcomes = []
     from barlab.kr_swing.pipeline import LabelPlan, outcome_items
 
-    plan = LabelPlan(7, Decimal("100"), items[0], tuple(items[1:]), decision, None, frozenset())
+    plan = LabelPlan(
+        7, Decimal("100"), items[0], tuple(items[1:]), decision, None, frozenset()
+    )
     for row, evidence in outcome_items(plan, decision):
         stored = {
             "signal_id": 7,

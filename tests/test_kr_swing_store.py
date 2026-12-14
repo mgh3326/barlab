@@ -98,8 +98,12 @@ def test_record_claim_and_signals_write_insert_only_in_one_transaction() -> None
     assert conn.commits == 1 and conn.rollbacks == 0
     session_sql = next(s for s in conn.statements if "kr_swing_sessions" in s[0])[0]
     assert "ON CONFLICT (rule_version, session_date) DO NOTHING" in session_sql
-    signal_sql, signal_args = next(s for s in conn.statements if "kr_swing_signals" in s[0])
-    assert "ON CONFLICT (rule_version, session_date, symbol, grp) DO NOTHING" in signal_sql
+    signal_sql, signal_args = next(
+        s for s in conn.statements if "kr_swing_signals" in s[0]
+    )
+    assert (
+        "ON CONFLICT (rule_version, session_date, symbol, grp) DO NOTHING" in signal_sql
+    )
     assert json.loads(signal_args[6]) == {"close": "100", "breakout": True}
 
 
@@ -107,7 +111,9 @@ def test_an_already_claimed_session_inserts_no_signal_rows() -> None:
     conn = FakeConn(claim_available=False)
     written = asyncio.run(store.write_record(conn, rules.RULE_VERSION, Plan()))
     assert not written.claimed and written.inserted == 0
-    assert not any("INSERT INTO public.kr_swing_signals" in s[0] for s in conn.statements)
+    assert not any(
+        "INSERT INTO public.kr_swing_signals" in s[0] for s in conn.statements
+    )
 
 
 def _loaded(day: date, open_: str) -> Loaded:
@@ -131,12 +137,18 @@ def _label_plan() -> LabelPlan:
 
 def test_label_write_stores_one_entry_and_insert_only_outcome() -> None:
     conn = FakeConn()
-    inserted = asyncio.run(store.write_label_plans(conn, [_label_plan()], publish_items))
+    inserted = asyncio.run(
+        store.write_label_plans(conn, [_label_plan()], publish_items)
+    )
     assert inserted == 1
-    entry_sql, entry_args = next(s for s in conn.statements if "INSERT INTO public.kr_swing_entries" in s[0])
+    entry_sql, entry_args = next(
+        s for s in conn.statements if "INSERT INTO public.kr_swing_entries" in s[0]
+    )
     assert "ON CONFLICT (signal_id) DO NOTHING" in entry_sql
     assert entry_args[:2] == (7, "filled")
-    outcome_sql, outcome_args = next(s for s in conn.statements if "kr_swing_outcomes" in s[0])
+    outcome_sql, outcome_args = next(
+        s for s in conn.statements if "kr_swing_outcomes" in s[0]
+    )
     assert "ON CONFLICT (signal_id, kind, horizon) DO NOTHING" in outcome_sql
     assert outcome_args[:4] == (7, "horizon", 1, "filled")
     assert outcome_args[7] == Decimal("-0.0025")
@@ -145,5 +157,7 @@ def test_label_write_stores_one_entry_and_insert_only_outcome() -> None:
 
 def test_label_replay_reports_zero_inserted_rows() -> None:
     conn = FakeConn(outcome_exists=True)
-    inserted = asyncio.run(store.write_label_plans(conn, [_label_plan()], publish_items))
+    inserted = asyncio.run(
+        store.write_label_plans(conn, [_label_plan()], publish_items)
+    )
     assert inserted == 0

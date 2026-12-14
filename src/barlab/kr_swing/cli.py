@@ -49,7 +49,9 @@ def _print(payload: dict[str, object]) -> None:
     print(json.dumps(payload, sort_keys=True, default=str))
 
 
-def _refusal(reason: str, *, session_date: date | None = None, run_date: date | None = None) -> int:
+def _refusal(
+    reason: str, *, session_date: date | None = None, run_date: date | None = None
+) -> int:
     payload: dict[str, object] = {"status": "refused", "reason": reason}
     if session_date is not None:
         payload["session_date"] = session_date.isoformat()

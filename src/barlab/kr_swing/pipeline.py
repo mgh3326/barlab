@@ -140,9 +140,7 @@ _SIGNALS_SQL = """
     ORDER BY id
 """
 
-_ENTRIES_SQL = (
-    "SELECT signal_id, fill_status, entry_price FROM public.kr_swing_entries"
-)
+_ENTRIES_SQL = "SELECT signal_id, fill_status, entry_price FROM public.kr_swing_entries"
 
 _WRITTEN_SQL = "SELECT signal_id, kind, horizon FROM public.kr_swing_outcomes"
 
@@ -216,7 +214,9 @@ async def _load_bars(
 # --- Exact Polars rolling-window math ---------------------------------------
 
 
-def _scaled_series(values: Sequence[Decimal], window: int) -> tuple[pl.Series, int, list[int]]:
+def _scaled_series(
+    values: Sequence[Decimal], window: int
+) -> tuple[pl.Series, int, list[int]]:
     """Finite decimals as an exact scaled Int128 series, its scale and input scales.
 
     Scaling is parsing at the boundary: the rolling windows themselves are
@@ -333,9 +333,7 @@ def window_metrics(bars: Sequence[Bar]) -> WindowMetrics | None:
     frame = pl.DataFrame(
         {
             "close": closes,
-            "close_scale": pl.Series(
-                "close_scale", close_scales, dtype=pl.Int32
-            ),
+            "close_scale": pl.Series("close_scale", close_scales, dtype=pl.Int32),
             "high_key": high_keys,
             "value_key": value_keys,
         }
@@ -432,7 +430,8 @@ async def plan_session(
     unexplained: list[str] = []
     for row in universe:
         has_settled = any(
-            item.session == day and item.settled for item in series.get(row["symbol"], [])
+            item.session == day and item.settled
+            for item in series.get(row["symbol"], [])
         )
         if has_settled:
             continue
@@ -628,7 +627,9 @@ def publish_items(
 ) -> list[tuple[OutcomeRow, datetime]]:
     """Outcome rows not yet written, each with its evidence timestamp."""
     return [
-        item for item in outcome_items(plan, decision) if (item[0].kind, item[0].horizon) not in plan.written
+        item
+        for item in outcome_items(plan, decision)
+        if (item[0].kind, item[0].horizon) not in plan.written
     ]
 
 
@@ -668,7 +669,9 @@ def label_plans_from_state(
         if signal_item is None or not signal_item.settled:
             continue
         forward = _forward_items(history, row["session_date"], run_day)
-        if forward and not next_open_is_enterable(row["capture_time"], forward[0].session):
+        if forward and not next_open_is_enterable(
+            row["capture_time"], forward[0].session
+        ):
             continue  # evidence arrived after the entry open: not enterable
         close = _decimal(row["close"])
         signal_id = int(row["id"])
@@ -697,9 +700,7 @@ async def plan_labels(conn: Any, *, run_day: date | None = None) -> list[LabelPl
     """Label plans for recorded signals with at least one new horizon settled."""
     current = run_day if run_day is not None else today_kst()
     signals, stored, written, series = await _label_state(conn, current)
-    return label_plans_from_state(
-        signals, stored, written, series, run_day=current
-    )
+    return label_plans_from_state(signals, stored, written, series, run_day=current)
 
 
 async def expected_labels(conn: Any, *, run_day: date) -> list[ExpectedLabel]:

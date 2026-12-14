@@ -70,6 +70,7 @@ PATTERN_SCHEMA = {
     "max_drawdown_after_breakout": pl.Float64,
     "max_drawdown_reason": pl.String,
     "average_value_20": pl.Float64,
+    "prior_advance": pl.Float64,
 }
 PATTERN_COLUMNS = tuple(PATTERN_SCHEMA)
 
@@ -94,6 +95,7 @@ class _Cup:
     left_price: float
     bottom_index: int
     bottom_price: float
+    prior_advance: float
 
 
 @dataclass
@@ -339,6 +341,7 @@ def _pattern_record(
         "breakout_date": None if breakout_index is None else times[breakout_index],
         "breakout_close": None if breakout_index is None else closes[breakout_index],
         "average_value_20": _average_value(values, decision_index, liquidity_window),
+        "prior_advance": cup.prior_advance,
     }
     record.update(
         _forward_fields(
@@ -369,6 +372,9 @@ def _scan_symbol(
     max_handle_depth: float,
     liquidity_window: int,
     min_average_value: float,
+    prior_advance_min: float,
+    prior_advance_bars: int,
+    include_rejected: bool,
     forward_windows: Sequence[int],
     drawdown_window: int,
 ) -> list[dict[str, object]]:
@@ -387,6 +393,10 @@ def _scan_symbol(
         average = _average_value(values, decision_index, liquidity_window)
         if min_average_value > 0 and (average is None or average < min_average_value):
             return
+        if handle.cup.prior_advance < prior_advance_min:
+            if not include_rejected:
+                return
+            state = "rejected_prior_downtrend"
         found.append(
             _pattern_record(
                 handle,
@@ -494,12 +504,16 @@ def _scan_symbol(
         if index >= left_lip_lookback and high > max(
             highs[index - left_lip_lookback : index]
         ):
+            prior_start = max(0, index - prior_advance_bars)
+            prior_lows = lows[prior_start:index]
+            prior_advance = high / min(prior_lows) - 1.0 if prior_lows else 0.0
             cups.append(
                 _Cup(
                     left_index=index,
                     left_price=high,
                     bottom_index=index,
                     bottom_price=low,
+                    prior_advance=prior_advance,
                 )
             )
     return found
@@ -519,6 +533,8 @@ def _validate_rules(
     max_handle_depth: float,
     liquidity_window: int,
     min_average_value: float,
+    prior_advance_min: float,
+    prior_advance_bars: int,
 ) -> None:
     if left_lip_lookback < 1:
         raise ValueError("left_lip_lookback must be positive")
@@ -538,6 +554,10 @@ def _validate_rules(
         raise ValueError("liquidity_window must be positive")
     if min_average_value < 0:
         raise ValueError("min_average_value must be non-negative")
+    if prior_advance_min < 0:
+        raise ValueError("prior_advance_min must be non-negative")
+    if prior_advance_bars < 1:
+        raise ValueError("prior_advance_bars must be positive")
 
 
 def detect_patterns(
@@ -558,6 +578,9 @@ def detect_patterns(
     max_handle_depth: float = 0.15,
     liquidity_window: int = 20,
     min_average_value: float = 0.0,
+    prior_advance_min: float = 0.25,
+    prior_advance_bars: int = 120,
+    include_rejected: bool = False,
     forward_windows: Sequence[int] = (5, 10, 20),
     drawdown_window: int = 20,
 ) -> pl.DataFrame:
@@ -566,7 +589,10 @@ def detect_patterns(
     The scan is causal: cups and handles are updated bar by bar, a completed
     state is decided on its breakout bar, and a forming state is decided only
     on the final available bar. Later bars are used exclusively to fill forward
-    outcome columns for already-completed breakouts.
+    outcome columns for already-completed breakouts. Geometry that passes the
+    cup and handle rules but fails the prior-uptrend rule is omitted unless
+    ``include_rejected`` is true, in which case it is reported as
+    ``rejected_prior_downtrend``.
     """
     if state not in {"forming", "completed", "all"}:
         raise ValueError("state must be forming, completed or all")
@@ -586,6 +612,8 @@ def detect_patterns(
         max_handle_depth,
         liquidity_window,
         min_average_value,
+        prior_advance_min,
+        prior_advance_bars,
     )
     canonical = canonical_bars(bars)
     if canonical.is_empty():
@@ -612,6 +640,9 @@ def detect_patterns(
                 max_handle_depth=max_handle_depth,
                 liquidity_window=liquidity_window,
                 min_average_value=min_average_value,
+                prior_advance_min=prior_advance_min,
+                prior_advance_bars=prior_advance_bars,
+                include_rejected=include_rejected,
                 forward_windows=forward_windows,
                 drawdown_window=drawdown_window,
             )
@@ -830,6 +861,7 @@ async def run(args: argparse.Namespace) -> int:
         state="all",
         max_cup_depth=max_depth,
         min_average_value=args.liquidity_floor,
+        include_rejected=args.include_rejected,
     )
     summary = summarize_patterns(detected, market=args.market, timeframe=args.timeframe)
     selected = detected
@@ -854,6 +886,11 @@ def _parser() -> argparse.ArgumentParser:
         "--state", choices=("forming", "completed", "all"), default="all"
     )
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument(
+        "--include-rejected",
+        action="store_true",
+        help="include geometry rejected by the prior-uptrend rule",
+    )
     parser.add_argument(
         "--liquidity-floor",
         type=float,

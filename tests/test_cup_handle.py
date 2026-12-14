@@ -4,33 +4,50 @@ import polars as pl
 
 from barlab.patterns import cup_handle
 
+PRIOR_BARS = 125
+LEFT = PRIOR_BARS
+RIGHT = LEFT + 24
+BREAKOUT = RIGHT + 5
+ROWS = BREAKOUT + 6
+
 
 def _series(
     *,
-    bottom_index: int = 15,
+    bottom_index: int = LEFT + 10,
     bottom_low: float = 80.0,
     handle_low: float = 95.5,
-    rows: int = 40,
+    prior_rise: bool = True,
+    rows: int = ROWS,
 ) -> tuple[list[float], list[float], list[float]]:
-    """A 25-bar cup: left at 5, right at 29, handle breakout at 34."""
-    closes = [90.0, 91.0, 92.0, 93.0, 94.0, 99.0]
+    """A 25-bar cup after a prior rise: left 125, right 149, breakout 154."""
+    if prior_rise:
+        closes = [
+            70.0 + (95.0 - 70.0) * index / (PRIOR_BARS - 1)
+            for index in range(PRIOR_BARS)
+        ]
+    else:
+        closes = [
+            98.0 - (98.0 - 95.0) * index / (PRIOR_BARS - 1)
+            for index in range(PRIOR_BARS)
+        ]
+    closes.append(99.0)
     bottom_close = bottom_low + 1.0
-    for index in range(6, 30):
+    for index in range(LEFT + 1, RIGHT + 1):
         if index <= bottom_index:
-            fraction = (index - 5) / (bottom_index - 5)
+            fraction = (index - LEFT) / (bottom_index - LEFT)
             closes.append(99.0 - (99.0 - bottom_close) * fraction)
         else:
-            fraction = (index - bottom_index) / (29 - bottom_index)
+            fraction = (index - bottom_index) / (RIGHT - bottom_index)
             closes.append(bottom_close + (98.0 - bottom_close) * fraction)
     closes.extend([97.0, 96.5, 97.0, 97.0, 100.0])
     closes.extend([101.0, 102.0, 103.0, 104.0, 105.0])
     closes = closes[:rows]
     highs = [close + 0.5 for close in closes]
     lows = [close - 0.5 for close in closes]
-    highs[5] = 100.0
+    highs[LEFT] = 100.0
     lows[bottom_index] = bottom_low
-    highs[29] = 99.0
-    for index in range(30, min(len(closes), 34)):
+    highs[RIGHT] = 99.0
+    for index in range(RIGHT + 1, min(len(closes), BREAKOUT)):
         lows[index] = min(lows[index], handle_low)
     return closes, highs, lows
 
@@ -63,7 +80,7 @@ def _detect(frame: pl.DataFrame, **kwargs) -> pl.DataFrame:
 
 def test_clean_cup_and_handle_is_forming_at_the_handle_end() -> None:
     closes, highs, lows = _series()
-    result = _detect(_frame(closes, highs, lows, end=33))
+    result = _detect(_frame(closes, highs, lows, end=153))
 
     assert result.height == 1
     row = result.row(0, named=True)
@@ -95,26 +112,26 @@ def test_clean_cup_and_handle_completes_on_first_close_above_right_lip() -> None
 
 
 def test_v_bottom_is_rejected_by_bottom_position() -> None:
-    closes, highs, lows = _series(bottom_index=7)
-    result = _detect(_frame(closes, highs, lows, end=33))
+    closes, highs, lows = _series(bottom_index=LEFT + 2)
+    result = _detect(_frame(closes, highs, lows, end=153))
     assert result.is_empty()
 
 
 def test_handle_below_cup_midpoint_is_rejected() -> None:
     closes, highs, lows = _series(handle_low=89.5)
-    result = _detect(_frame(closes, highs, lows, end=33))
+    result = _detect(_frame(closes, highs, lows, end=153))
     assert result.is_empty()
 
 
 def test_too_deep_cup_is_rejected() -> None:
     closes, highs, lows = _series(bottom_low=50.0)
-    result = _detect(_frame(closes, highs, lows, end=33))
+    result = _detect(_frame(closes, highs, lows, end=153))
     assert result.is_empty()
 
 
 def test_forward_returns_are_null_with_reasons_at_series_end() -> None:
     closes, highs, lows = _series()
-    result = _detect(_frame(closes, highs, lows, end=35))
+    result = _detect(_frame(closes, highs, lows, end=155))
 
     assert result.height == 1
     row = result.row(0, named=True)
@@ -132,7 +149,7 @@ def test_forward_returns_are_null_with_reasons_at_series_end() -> None:
 def test_forming_label_is_causal_when_the_future_breakout_is_added() -> None:
     """The prefix labels the same cup forming; only the later breakout completes it."""
     closes, highs, lows = _series()
-    forming = _detect(_frame(closes, highs, lows, end=33)).row(0, named=True)
+    forming = _detect(_frame(closes, highs, lows, end=153)).row(0, named=True)
     completed = _detect(_frame(closes, highs, lows)).row(0, named=True)
 
     assert forming["state"] == "forming"
@@ -151,7 +168,7 @@ def test_forming_label_is_causal_when_the_future_breakout_is_added() -> None:
 
 def test_liquidity_floor_uses_twenty_bar_average_traded_value() -> None:
     closes, highs, lows = _series()
-    frame = _frame(closes, highs, lows, end=33)
+    frame = _frame(closes, highs, lows, end=153)
 
     assert _detect(frame, min_average_value=100_000.0).height == 1
     assert _detect(frame, min_average_value=100_000.1).is_empty()
@@ -213,3 +230,16 @@ def test_resample_drops_a_leading_partial_bucket() -> None:
         )
     result = cup_handle.resample_minute_bars(pl.DataFrame(rows), "4h")
     assert result.is_empty()
+
+
+def test_prior_downtrend_is_reported_only_when_rejected_rows_are_included() -> None:
+    closes, highs, lows = _series(prior_rise=False)
+    frame = _frame(closes, highs, lows, end=153)
+
+    assert _detect(frame).is_empty()
+    result = _detect(frame, include_rejected=True)
+    assert result.height == 1
+    row = result.row(0, named=True)
+    assert row["state"] == "rejected_prior_downtrend"
+    assert row["prior_advance"] < 0.25
+    assert row["depth"] == 0.2

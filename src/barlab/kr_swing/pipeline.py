@@ -216,15 +216,16 @@ async def _load_bars(
 # --- Exact Polars rolling-window math ---------------------------------------
 
 
-def _scaled_series(values: Sequence[Decimal], window: int) -> tuple[pl.Series, int]:
-    """Finite decimals as an exact scaled Int128 series and its decimal scale.
+def _scaled_series(values: Sequence[Decimal], window: int) -> tuple[pl.Series, int, list[int]]:
+    """Finite decimals as an exact scaled Int128 series, its scale and input scales.
 
     Scaling is parsing at the boundary: the rolling windows themselves are
     Polars operations over integers, so no binary float can perturb a boundary
-    comparison. A value whose exact scaled window sum could approach the Int128
-    range is rejected rather than rounded.
+    comparison. The per-input scales are retained because AT's Decimal results
+    preserve significant trailing zeroes in stored JSON strings.
     """
     scale = 0
+    scales: list[int] = []
     parts: list[tuple[int, int]] = []
     for value in values:
         tup = value.as_tuple()
@@ -233,24 +234,48 @@ def _scaled_series(values: Sequence[Decimal], window: int) -> tuple[pl.Series, i
         digits = int("".join(str(d) for d in tup.digits) or "0")
         coeff = -digits if tup.sign else digits
         parts.append((coeff, tup.exponent))
-        scale = max(scale, -tup.exponent, 0)
+        input_scale = max(-tup.exponent, 0)
+        scales.append(input_scale)
+        scale = max(scale, input_scale)
     scaled = [coeff * 10 ** (scale + exponent) for coeff, exponent in parts]
-    if scaled and max(abs(v) for v in scaled) * max(window, 1) >= 10**36:
+    if scaled and max(abs(v) for v in scaled) * max(window, 1) >= 10**32:
         raise ValueError("numeric input outside exact Int128 rolling-window range")
-    return pl.Series("x", scaled, dtype=pl.Int128), scale
+    return pl.Series("x", scaled, dtype=pl.Int128), scale, scales
 
 
 def _unscale(value: int, scale: int) -> Decimal:
     return Decimal(value).scaleb(-scale)
 
 
-def _twice_median_scaled(window: pl.Series) -> int:
-    """Twice the exact median of one integer-scaled rolling window."""
-    values = sorted(int(v) for v in window.to_list())
-    middle = len(values) // 2
-    if len(values) % 2:
-        return values[middle] * 2
-    return values[middle - 1] + values[middle]
+def _index_factor(length: int) -> int:
+    """Power-of-two spacing that makes an encoded integer order-preserving."""
+    factor = 1024
+    while factor <= length:
+        factor *= 2
+    return factor
+
+
+def _max_key(scaled: int, index: int, factor: int) -> int:
+    # For equal numeric values the earliest index must win, as Python's max does.
+    return scaled * factor + (factor - 1 - index)
+
+
+def _median_key(scaled: int, index: int, factor: int) -> int:
+    # Ascending numeric order, stable by input order for equal numeric values.
+    return scaled * factor + index
+
+
+def _packed_middle_indexes(factor: int):
+    def pack(window: pl.Series) -> int:
+        values = sorted(int(v) for v in window.to_list())
+        middle = len(values) // 2
+        if len(values) % 2:
+            left = right = values[middle]
+        else:
+            left, right = values[middle - 1], values[middle]
+        return (left % factor) * factor + (right % factor)
+
+    return pack
 
 
 @dataclass(frozen=True)
@@ -264,8 +289,11 @@ class WindowMetrics:
 def window_metrics(bars: Sequence[Bar]) -> WindowMetrics | None:
     """Polars rolling-window inputs of the signal session, exact as Decimal.
 
-    The final row is the signal session. ``None`` means the same thing AT's
-    ``evaluate`` returning ``None`` means: history shorter than the locked
+    The final row is the signal session. Polars performs the rolling high,
+    rolling SMA sums/scales, rolling median order statistics and shifted return
+    base over exact integer-scaled values. The final Decimal construction uses
+    the original input scale/order so strings match AT byte-for-byte, including
+    significant trailing zeroes. ``None`` means history shorter than the locked
     201-session evaluation requirement.
     """
     needed = max(
@@ -275,44 +303,90 @@ def window_metrics(bars: Sequence[Bar]) -> WindowMetrics | None:
     )
     if len(bars) < needed:
         return None
-    closes, close_scale = _scaled_series(
+    closes, close_scale, close_scales = _scaled_series(
         [bar.close for bar in bars], rules.SMA_LONG
     )
-    highs, high_scale = _scaled_series(
+    highs, high_scale, _ = _scaled_series(
         [bar.high for bar in bars], rules.BREAKOUT_LOOKBACK
     )
-    values, value_scale = _scaled_series(
+    values, value_scale, _ = _scaled_series(
         [bar.value for bar in bars], rules.VALUE_WINDOW
     )
-    frame = pl.DataFrame({"close": closes, "high": highs, "value": values})
+    high_factor = _index_factor(len(bars))
+    value_factor = _index_factor(len(bars))
+    high_keys = pl.Series(
+        "high_key",
+        [
+            _max_key(int(scaled), index, high_factor)
+            for index, scaled in enumerate(highs.to_list())
+        ],
+        dtype=pl.Int128,
+    )
+    value_keys = pl.Series(
+        "value_key",
+        [
+            _median_key(int(scaled), index, value_factor)
+            for index, scaled in enumerate(values.to_list())
+        ],
+        dtype=pl.Int128,
+    )
+    frame = pl.DataFrame(
+        {
+            "close": closes,
+            "close_scale": pl.Series(
+                "close_scale", close_scales, dtype=pl.Int32
+            ),
+            "high_key": high_keys,
+            "value_key": value_keys,
+        }
+    )
 
-    prior_high_scaled = frame.select(
-        pl.col("high").shift(1).rolling_max(rules.BREAKOUT_LOOKBACK).alias("x")
+    high_key = frame.select(
+        pl.col("high_key").shift(1).rolling_max(rules.BREAKOUT_LOOKBACK).alias("x")
     )["x"][-1]
+    _, high_remainder = divmod(int(high_key), high_factor)
+    prior_high = bars[high_factor - 1 - high_remainder].high
+
     sma: dict[int, Decimal] = {}
     for width in (rules.SMA_SHORT, rules.SMA_MID, rules.SMA_LONG):
         total_scaled = frame.select(pl.col("close").rolling_sum(width).alias("x"))["x"][
             -1
         ]
-        sma[width] = _unscale(total_scaled, close_scale) / Decimal(width)
-    twice_median_scaled = frame.select(
-        pl.col("value")
-        .rolling_map(_twice_median_scaled, window_size=rules.VALUE_WINDOW)
+        window_scale = frame.select(
+            pl.col("close_scale").rolling_max(width).alias("x")
+        )["x"][-1]
+        delta = close_scale - int(window_scale)
+        divisor = 10**delta
+        if int(total_scaled) % divisor:
+            raise ValueError("inconsistent exact rolling scale")
+        total = Decimal(int(total_scaled) // divisor).scaleb(-int(window_scale))
+        sma[width] = total / Decimal(width)
+
+    packed = frame.select(
+        pl.col("value_key")
+        .rolling_map(
+            _packed_middle_indexes(value_factor), window_size=rules.VALUE_WINDOW
+        )
         .alias("x")
     )["x"][-1]
-    median_value = _unscale(twice_median_scaled, value_scale) / Decimal(2)
+    left_index, right_index = divmod(int(packed), value_factor)
+    if rules.VALUE_WINDOW % 2:
+        median_value = bars[left_index].value
+    else:
+        median_value = (bars[left_index].value + bars[right_index].value) / 2
+
+    # The shifted rolling base selects the input; the division itself is AT's
+    # Decimal operation on the original values (scaling cancels numerically but
+    # not always textually).
     base_scaled = frame.select(
         pl.col("close").shift(rules.RELATIVE_STRENGTH_WINDOW).alias("x")
     )["x"][-1]
-    close_scaled = int(closes[-1])
-    if base_scaled is None or int(base_scaled) == 0:
-        relative_strength = Decimal(0)
-    else:
-        relative_strength = Decimal(close_scaled) / Decimal(int(base_scaled)) - Decimal(
-            1
-        )
+    base_index = len(bars) - rules.RELATIVE_STRENGTH_WINDOW - 1
+    if base_scaled is None:
+        raise ValueError("missing shifted relative-strength base")
+    relative_strength = bars[-1].close / bars[base_index].close - Decimal(1)
     return WindowMetrics(
-        prior_high=_unscale(int(prior_high_scaled), high_scale),
+        prior_high=prior_high,
         sma=sma,
         median_value=median_value,
         relative_strength=relative_strength,

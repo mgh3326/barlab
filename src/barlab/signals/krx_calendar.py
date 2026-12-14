@@ -65,6 +65,15 @@ def previous_trading_session(day: date) -> date | None:
     return None
 
 
+def next_trading_session(day: date) -> date | None:
+    """First KRX session strictly after ``day`` within a bounded horizon."""
+    for offset in range(1, _SESSION_SEARCH_DAYS + 1):
+        candidate = day + timedelta(days=offset)
+        if is_trading_session(candidate):
+            return candidate
+    return None
+
+
 def trading_sessions_in_range(start: date, end: date) -> list[date]:
     """KRX session dates in the inclusive ``[start, end]`` range (fail-closed)."""
     import pandas as pd

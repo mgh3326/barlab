@@ -77,3 +77,27 @@ barlab load-binance
 건너뛰며, 일간과 월간 ZIP의 중복 분봉은 최초 적재값을 유지합니다. 실제 적재는 기존
 연구 저장소 연결을 사용합니다. 초기 대량 적재 후 압축을 켜려면 Goose의
 `0004_crypto_compression.sql`을 적용합니다.
+
+## KR 확정 신호 / KR confirmed signals
+
+`src/barlab/signals`는 auto_trader의 KR 확정 신호 v1(52주 신고가·거래량 급증·
+상대강도, hk 8600)을 Polars로 옮긴 구현입니다. 같은 정의·같은 판정·같은 거부
+사유로 pi DB의 `public.kr_signal_*` 표에 같은 행을 씁니다. 읽기는
+`AT_PI_READ_DSN`, 쓰기(정의·실행·이벤트 3표 INSERT)는 `AT_PI_WRITE_DSN` 한
+트랜잭션입니다.
+
+`src/barlab/signals` is a Polars port of auto_trader's KR confirmed signals v1
+(52-week high, volume surge, relative strength; hk 8600). It writes the same
+rows to `public.kr_signal_*` on pi with the same definitions, verdicts and
+refusals. Reads use `AT_PI_READ_DSN`; writes to the three signal tables use
+`AT_PI_WRITE_DSN` in one transaction.
+
+```sh
+python -m barlab.signals --date YYYY-MM-DD            # dry-run: plan + counts
+python -m barlab.signals --date YYYY-MM-DD --commit   # write run + events
+python -m barlab.signals --compare --date YYYY-MM-DD  # diff vs stored AT rows
+```
+
+스케줄 사본(미등록)과 환경 변수는
+[deploy/dagu/barlab-kr-signals/](deploy/dagu/barlab-kr-signals/README.md)에
+있습니다.

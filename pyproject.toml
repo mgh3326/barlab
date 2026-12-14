@@ -6,6 +6,7 @@ dependencies = ["asyncpg", "exchange-calendars", "numpy", "pandas", "polars", "p
 
 [project.scripts]
 barlab = "barlab.minute_store.cli:main"
+barlab-signals = "barlab.signals.cli:main"
 
 [dependency-groups]
 dev = ["pytest", "ruff"]

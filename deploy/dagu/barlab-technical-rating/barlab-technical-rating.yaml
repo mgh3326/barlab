@@ -1,0 +1,29 @@
+# KR and US technical rating on the desktop barlab (hk 8970, port of hk 8628).
+# Unregistered copy: this repository does not register schedules. AT has no schedule
+# for this batch (the rating is recorded on request); the time below is a proposal.
+# 평일 07:50 KST에 KR 직전 정착 세션과 US 마지막 마감 세션의 일봉 기술 등급을 계산해
+# pi DB의 public.technical_rating 에 기록한다. 이미 있는 행은 그대로 두고 덮어쓰지 않는다.
+# 읽기는 AT_PI_READ_DSN(at_barlab_reader), 쓰기는 AT_PI_WRITE_DSN(at_barlab_writer, 해당 표
+# INSERT 전용, hk 9031)이며 둘 다 워커 환경에서 주입된다. 저장소에 자격증명을 두지 않는다.
+description: "KR and US technical rating (desktop barlab, hk 8970)"
+schedule:
+  - "CRON_TZ=Asia/Seoul 50 7 * * 1-5"
+max_active_runs: 1
+hist_retention_days: 30
+worker_selector:
+  host: desktop
+steps:
+  - name: record
+    script: |
+      rc=0
+      uv run --locked --project "$BARLAB_HOME" python -m barlab.technical_rating --market kr --commit || rc=$?
+      uv run --locked --project "$BARLAB_HOME" python -m barlab.technical_rating --market us --commit || rc=$?
+      exit "$rc"
+    env:
+      BARLAB_HOME: /Users/mgh3326/work/barlab
+    timeout_sec: 1800
+handler_on:
+  success:
+    command: 'logger -t barlab-dagu-technical-rating "dag=barlab-technical-rating status=success"'
+  failure:
+    command: 'logger -t barlab-dagu-technical-rating "dag=barlab-technical-rating status=failure"'

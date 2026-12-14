@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 
 import polars as pl
+import pytest
 
 from barlab.patterns import cup_handle
 
@@ -53,9 +55,14 @@ def _series(
 
 
 def _frame(
-    closes: list[float], highs: list[float], lows: list[float], end: int | None = None
+    closes: list[float],
+    highs: list[float],
+    lows: list[float],
+    end: int | None = None,
+    values: list[float] | None = None,
 ) -> pl.DataFrame:
     count = len(closes) if end is None else end
+    values = values or [100_000.0] * count
     start = datetime(2024, 1, 1, tzinfo=UTC)
     return pl.DataFrame(
         [
@@ -67,7 +74,7 @@ def _frame(
                 "low": lows[index],
                 "close": closes[index],
                 "volume": 1_000.0,
-                "value": 100_000.0,
+                "value": values[index],
             }
             for index in range(count)
         ]
@@ -174,6 +181,30 @@ def test_liquidity_floor_uses_twenty_bar_average_traded_value() -> None:
     assert _detect(frame, min_average_value=100_000.1).is_empty()
 
 
+def test_average_value_column_remains_twenty_bar_with_custom_filter_window() -> None:
+    closes, highs, lows = _series()
+    count = 153
+    values = [100_000.0] * count
+    values[-5:] = [200_000.0] * 5
+    frame = _frame(closes, highs, lows, end=count, values=values)
+
+    result = _detect(frame, liquidity_window=5, min_average_value=150_000.0)
+
+    assert result.height == 1
+    row = result.row(0, named=True)
+    assert row["average_value_20"] == 125_000.0
+
+
+def test_nan_filter_thresholds_are_rejected() -> None:
+    closes, highs, lows = _series()
+    frame = _frame(closes, highs, lows, end=153)
+
+    with pytest.raises(ValueError, match="min_average_value"):
+        _detect(frame, min_average_value=float("nan"))
+    with pytest.raises(ValueError, match="prior_advance_min"):
+        _detect(frame, prior_advance_min=float("nan"))
+
+
 def test_minute_bars_resample_to_closed_utc_aligned_four_hour_bars() -> None:
     start = datetime(2024, 1, 1, tzinfo=UTC)
     rows = []
@@ -243,3 +274,30 @@ def test_prior_downtrend_is_reported_only_when_rejected_rows_are_included() -> N
     assert row["state"] == "rejected_prior_downtrend"
     assert row["prior_advance"] < 0.25
     assert row["depth"] == 0.2
+
+
+def test_repeated_shallow_highs_do_not_rescan_every_candidate() -> None:
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    rows = []
+    for index in range(6_000):
+        high = 100.0 if index % 6 == 0 else 99.0
+        close = high - 0.5
+        rows.append(
+            {
+                "symbol": "FLAT",
+                "time": start + timedelta(hours=index),
+                "open": close,
+                "high": high,
+                "low": 98.5,
+                "close": close,
+                "volume": 1.0,
+                "value": 1.0,
+            }
+        )
+
+    started = perf_counter()
+    result = _detect(pl.DataFrame(rows))
+    elapsed = perf_counter() - started
+
+    assert result.is_empty()
+    assert elapsed < 0.35

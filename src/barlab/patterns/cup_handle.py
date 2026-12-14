@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import heapq
 import math
 import os
 import sys
@@ -96,6 +97,12 @@ class _Cup:
     bottom_index: int
     bottom_price: float
     prior_advance: float
+    order: int
+    waiting_for_low: bool = False
+    low_token: int = 0
+    high_token: int = 0
+    high_indexed: bool = False
+    wait_high_token: int = 0
 
 
 @dataclass
@@ -340,7 +347,7 @@ def _pattern_record(
         "decision_date": times[decision_index],
         "breakout_date": None if breakout_index is None else times[breakout_index],
         "breakout_close": None if breakout_index is None else closes[breakout_index],
-        "average_value_20": _average_value(values, decision_index, liquidity_window),
+        "average_value_20": _average_value(values, decision_index, 20),
         "prior_advance": cup.prior_advance,
     }
     record.update(
@@ -383,9 +390,13 @@ def _scan_symbol(
     lows = [_positive(row["low"], "low") for row in rows]
     closes = [_positive(row["close"], "close") for row in rows]
     values = [_nonnegative(row["value"], "value") for row in rows]
-    cups: list[_Cup] = []
+    cups: dict[int, _Cup] = {}
+    low_heap: list[tuple[float, int, int]] = []
+    high_heap: list[tuple[float, int, int]] = []
+    wait_high_heap: list[tuple[float, int, int]] = []
     handles: list[_Handle] = []
     found: list[dict[str, object]] = []
+    next_order = 0
 
     def emit(
         handle: _Handle, state: str, decision_index: int, breakout_index: int | None
@@ -413,6 +424,33 @@ def _scan_symbol(
                 drawdown_window=drawdown_window,
             )
         )
+
+    def push_low(cup: _Cup) -> None:
+        cup.low_token += 1
+        heapq.heappush(low_heap, (-cup.bottom_price, cup.order, cup.low_token))
+
+    def push_high(cup: _Cup) -> None:
+        cup.high_token += 1
+        cup.high_indexed = True
+        threshold = cup.left_price * (1.0 - lip_tolerance)
+        heapq.heappush(high_heap, (threshold, cup.order, cup.high_token))
+
+    def invalidate_high(cup: _Cup) -> None:
+        cup.high_token += 1
+        cup.high_indexed = False
+
+    def push_wait_high(cup: _Cup) -> None:
+        cup.wait_high_token += 1
+        heapq.heappush(wait_high_heap, (cup.left_price, cup.order, cup.wait_high_token))
+
+    def invalidate_wait_high(cup: _Cup) -> None:
+        cup.wait_high_token += 1
+
+    def retire(cup: _Cup) -> None:
+        cups.pop(cup.order, None)
+        cup.low_token += 1
+        invalidate_high(cup)
+        invalidate_wait_high(cup)
 
     for index in range(len(rows)):
         high = highs[index]
@@ -447,13 +485,54 @@ def _scan_symbol(
             next_handles.append(handle)
         handles = next_handles
 
-        next_cups: list[_Cup] = []
-        for cup in cups:
-            if low < cup.bottom_price:
-                cup.bottom_price = low
-                cup.bottom_index = index
+        triggered: dict[int, _Cup] = {}
+
+        # A cup's bottom changes only on a lower low. Cups whose last lip touch
+        # was too shallow or too early wait in this heap instead of being
+        # rescanned; an equal or higher low cannot change either failure mode.
+        while low_heap and low_heap[0][0] < -low:
+            _, order, token = heapq.heappop(low_heap)
+            cup = cups.get(order)
+            if cup is None or cup.low_token != token:
+                continue
+            cup.bottom_price = low
+            cup.bottom_index = index
             depth = (cup.left_price - cup.bottom_price) / cup.left_price
             if depth > max_cup_depth:
+                retire(cup)
+                continue
+            cup.waiting_for_low = False
+            invalidate_wait_high(cup)
+            push_low(cup)
+            triggered[order] = cup
+
+        # While a cup is dormant, only a strictly higher high can end it. An
+        # equal high is the already-evaluated shallow/early touch and cannot
+        # change the result until a lower low updates the bottom first.
+        while wait_high_heap and high > wait_high_heap[0][0]:
+            _, order, token = heapq.heappop(wait_high_heap)
+            cup = cups.get(order)
+            if cup is None or cup.wait_high_token != token:
+                continue
+            if cup.waiting_for_low:
+                retire(cup)
+
+        # Active cups need no work on bars whose high stays below the lip band.
+        while high_heap and high >= high_heap[0][0]:
+            _, order, token = heapq.heappop(high_heap)
+            cup = cups.get(order)
+            if cup is None or cup.high_token != token:
+                continue
+            cup.high_indexed = False
+            if not cup.waiting_for_low:
+                triggered.setdefault(order, cup)
+
+        for cup in sorted(triggered.values(), key=lambda item: item.order):
+            if cup.order not in cups:
+                continue
+            depth = (cup.left_price - cup.bottom_price) / cup.left_price
+            if depth > max_cup_depth:
+                retire(cup)
                 continue
             cup_bars = index - cup.left_index + 1
             lower_lip = cup.left_price * (1.0 - lip_tolerance)
@@ -462,12 +541,14 @@ def _scan_symbol(
             higher_than_left = high > cup.left_price
             if higher_than_left:
                 if high > upper_lip:
+                    retire(cup)
                     continue
                 if cup_bars >= min_cup_bars:
                     potential_right = True
                 else:
                     # A higher high before a complete cup means the left lip
                     # was not the cup's governing local high.
+                    retire(cup)
                     continue
             elif high >= lower_lip and cup_bars >= min_cup_bars:
                 potential_right = True
@@ -489,17 +570,26 @@ def _scan_symbol(
                             low_price=high,
                         )
                     )
-                elif not higher_than_left and (
+                    retire(cup)
+                    continue
+                if not higher_than_left and (
                     depth < min_cup_depth or bottom_position < bottom_min_position
                 ):
-                    # This touch is inside the cup rather than a higher high;
-                    # the bottom can still deepen or move proportionally later.
-                    next_cups.append(cup)
-                # Invalid geometry at a higher high is terminal: that high
-                # cannot become an interior cup bar.
-                continue
-            next_cups.append(cup)
-        cups = next_cups
+                    # This failure can change only after a lower low moves the
+                    # bottom deeper or later. Until then equal lip touches are
+                    # exact repeats, so the cup is dormant in the low heap.
+                    cup.waiting_for_low = True
+                    invalidate_high(cup)
+                    push_wait_high(cup)
+                else:
+                    # Invalid geometry at a higher high is terminal: that high
+                    # cannot become an interior cup bar. A bottom already past
+                    # the position window also remains past it at this touch.
+                    retire(cup)
+                    continue
+
+            if cup.order in cups and not cup.waiting_for_low and not cup.high_indexed:
+                push_high(cup)
 
         if index >= left_lip_lookback and high > max(
             highs[index - left_lip_lookback : index]
@@ -507,15 +597,18 @@ def _scan_symbol(
             prior_start = max(0, index - prior_advance_bars)
             prior_lows = lows[prior_start:index]
             prior_advance = high / min(prior_lows) - 1.0 if prior_lows else 0.0
-            cups.append(
-                _Cup(
-                    left_index=index,
-                    left_price=high,
-                    bottom_index=index,
-                    bottom_price=low,
-                    prior_advance=prior_advance,
-                )
+            cup = _Cup(
+                left_index=index,
+                left_price=high,
+                bottom_index=index,
+                bottom_price=low,
+                prior_advance=prior_advance,
+                order=next_order,
             )
+            next_order += 1
+            cups[cup.order] = cup
+            push_low(cup)
+            push_high(cup)
     return found
 
 
@@ -552,10 +645,10 @@ def _validate_rules(
         raise ValueError("handle depths must satisfy 0 <= min <= max < 1")
     if liquidity_window < 1:
         raise ValueError("liquidity_window must be positive")
-    if min_average_value < 0:
-        raise ValueError("min_average_value must be non-negative")
-    if prior_advance_min < 0:
-        raise ValueError("prior_advance_min must be non-negative")
+    if not math.isfinite(min_average_value) or min_average_value < 0:
+        raise ValueError("min_average_value must be finite and non-negative")
+    if not math.isfinite(prior_advance_min) or prior_advance_min < 0:
+        raise ValueError("prior_advance_min must be finite and non-negative")
     if prior_advance_bars < 1:
         raise ValueError("prior_advance_bars must be positive")
 

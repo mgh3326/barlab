@@ -83,8 +83,6 @@ async def compare_session(conn: Any, plan: RunPlan, day: date) -> dict[str, Any]
     if latest is not None:
         stored_counts = _json(latest["counts"])
         for key in sorted(set(stored_counts) | set(plan.counts)):
-            if key == "inputs":
-                continue  # input statistics are run-environment detail
             if stored_counts.get(key) != plan.counts.get(key):
                 count_diffs[key] = {
                     "stored": stored_counts.get(key),

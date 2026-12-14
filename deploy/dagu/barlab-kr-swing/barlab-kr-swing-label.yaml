@@ -1,0 +1,26 @@
+# KR 200-session swing outcome label on the desktop barlab (hk 8971, port of hk 8231).
+# Unregistered copy: this repository does not register schedules.
+# 매일 08:45 KST에 정산된 호라이즌 결과 행만 public.kr_swing_entries/outcomes 에 추가한다.
+# 미확정 호라이즌은 쓰지 않는다. 읽기는 AT_PI_READ_DSN, 쓰기는 AT_PI_WRITE_DSN을 쓰며
+# 둘 다 /home/mgh3326/at-secrets/barlab.env 가 워커 프로세스에 주입한다. 저장소에 자격증명을 두지 않는다.
+description: "KR 200-session swing outcome label (desktop barlab, Polars port)"
+schedule:
+  - "CRON_TZ=Asia/Seoul 45 8 * * *"
+max_active_runs: 1
+hist_retention_days: 30
+worker_selector:
+  host: desktop
+steps:
+  - name: label
+    script: |
+      rc=0
+      cd /home/mgh3326/run/barlab-signals || exit 1
+      set -a; . /home/mgh3326/at-secrets/barlab.env; set +a
+      XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 .venv/bin/python -m barlab.kr_swing label --commit || rc=$?
+      exit "$rc"
+    timeout_sec: 900
+handler_on:
+  success:
+    command: 'logger -t barlab-dagu-kr-swing "dag=barlab-kr-swing-label status=success"'
+  failure:
+    command: 'logger -t barlab-dagu-kr-swing "dag=barlab-kr-swing-label status=failure"'

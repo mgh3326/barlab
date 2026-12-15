@@ -9,6 +9,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from fractions import Fraction
 from itertools import product
 
 import polars as pl
@@ -45,9 +46,13 @@ PATTERN_SCHEMA = {
     "left_date": _DATE,
     "left_price": pl.Float64,
     "left_shape": pl.String,
+    "left_near_count": pl.Int64,
+    "left_near_share": pl.Float64,
     "right_date": _DATE,
     "right_price": pl.Float64,
     "right_shape": pl.String,
+    "right_near_count": pl.Int64,
+    "right_near_share": pl.Float64,
     "neckline_date": _DATE,
     "neckline": pl.Float64,
     "height": pl.Float64,
@@ -64,6 +69,7 @@ PATTERN_SCHEMA = {
     "minimum_before_stop": pl.Boolean,
     "maximum_before_stop": pl.Boolean,
     "net_r": pl.Float64,
+    "excluded_tiny_risk": pl.Boolean,
     "pullback": pl.Boolean,
     "forward_return_20": pl.Float64,
     "forward_return_20_reason": pl.String,
@@ -79,8 +85,18 @@ SUMMARY_SCHEMA = {
     "minimum_before_stop_rate": pl.Float64,
     "maximum_before_stop_rate": pl.Float64,
     "expectancy_r": pl.Float64,
+    "r_samples": pl.Int64,
+    "excluded_tiny_risk": pl.Int64,
+    "adam_share_cut": pl.Float64,
+    "eve_share_cut": pl.Float64,
     "pullback_rate": pl.Float64,
 }
+
+
+@dataclass
+class DoubleReversalRun(DetectionRun):
+    adam_share_cut: float | None
+    eve_share_cut: float | None
 
 
 @dataclass(frozen=True)
@@ -92,19 +108,78 @@ class _Pair:
     has_prior_trend: bool
 
 
-def _shape(lows: list[float], pivot: int, start: int, end: int, height: float) -> str:
-    width = end - start
+def _swing_measure(
+    lows: list[float], pivot: int, start: int, end: int, height: float
+) -> tuple[int, float]:
     near = sum(price - lows[pivot] <= 0.25 * height for price in lows[start:end])
-    if near <= 3 and 5 * near <= width:
+    return near, near / (end - start)
+
+
+def _fixed_shape(count: int, share: float) -> str:
+    """Preserve the single-pattern classification when no calibration is available."""
+    if count <= 3 and share <= 0.20:
         return "adam"
-    if near >= 6 and 20 * near >= 7 * width:
+    if count >= 6 and share >= 0.35:
         return "eve"
     return "ambiguous"
+
+
+def _calibrate_shapes(
+    rows: list[dict[str, object]],
+) -> tuple[float | None, float | None]:
+    # Each completed pair contributes two swings, independent of its fills.
+    shares = pl.Series(
+        [
+            row[f"{side}_near_share"]
+            for row in rows
+            if row.get("entry_style") == "a"
+            for side in ("left", "right")
+        ],
+        dtype=pl.Float64,
+    )
+    adam = eve = None
+    if len(shares) >= 4:
+        adam = shares.quantile(1 / 3, interpolation="linear")
+        eve = shares.quantile(2 / 3, interpolation="linear")
+
+    for row in rows:
+        for side in ("left", "right"):
+            share = row[f"{side}_near_share"]
+            if adam is None or eve is None:
+                shape = _fixed_shape(row[f"{side}_near_count"], share)
+            elif share < adam or (share == adam and adam < eve):
+                shape = "adam"
+            elif share > eve or (share == eve and adam < eve):
+                shape = "eve"
+            else:
+                shape = "ambiguous"
+            row[f"{side}_shape"] = shape
+        combination = f"{row['left_shape']}_{row['right_shape']}"
+        row["combination"] = (
+            combination if combination in _COMBINATIONS else "ambiguous"
+        )
+    return adam, eve
+
+
+def _observed_tick(bars: pl.DataFrame) -> float:
+    """Infer the zero-based decimal price grid from the symbol's available OHLC."""
+    numerator, denominator = 0, 1
+    for column in ("open", "high", "low", "close"):
+        for price in bars[column].unique():
+            value = Fraction(str(price))
+            common = math.lcm(denominator, value.denominator)
+            numerator = math.gcd(
+                numerator * (common // denominator),
+                value.numerator * (common // value.denominator),
+            )
+            denominator = common
+    return numerator / denominator
 
 
 def _scan(
     bars: pl.DataFrame,
     sign: int,
+    tick: float,
     floor: float,
     include_rejected: bool,
     round_trip_cost: float,
@@ -134,9 +209,12 @@ def _scan(
             (i for i in range(pair.right + 1, index + 1) if highs[i] >= neck),
             index + 1,
         )
-        left_shape = _shape(lows, pair.left, pair.left_start, pair.neckline, height)
-        right_shape = _shape(lows, pair.right, pair.neckline + 1, right_end, height)
-        combination = f"{left_shape}_{right_shape}"
+        left_count, left_share = _swing_measure(
+            lows, pair.left, pair.left_start, pair.neckline, height
+        )
+        right_count, right_share = _swing_measure(
+            lows, pair.right, pair.neckline + 1, right_end, height
+        )
         stop = math.nextafter(lows[pair.right], -math.inf)
         minimum, maximum = neck + 0.5 * height, neck + height
         state = "completed" if confirmed else "forming"
@@ -149,14 +227,15 @@ def _scan(
             "decision_date": times[index],
             "left_date": times[pair.left],
             "left_price": sign * lows[pair.left],
-            "left_shape": left_shape,
+            "left_near_count": left_count,
+            "left_near_share": left_share,
             "right_date": times[pair.right],
             "right_price": sign * lows[pair.right],
-            "right_shape": right_shape,
+            "right_near_count": right_count,
+            "right_near_share": right_share,
             "neckline_date": times[pair.neckline],
             "neckline": sign * neck,
             "height": height,
-            "combination": combination if combination in _COMBINATIONS else "ambiguous",
             "breakout_date": times[index] if confirmed else None,
             "breakout_close": originals[index] if confirmed else None,
             "stop": sign * stop,
@@ -192,6 +271,7 @@ def _scan(
                 minimum,
                 maximum,
                 round_trip_cost,
+                tick,
             )
             for style in ("a", "b")
         )
@@ -269,6 +349,7 @@ def _entry_outcomes(
     minimum: float,
     maximum: float,
     round_trip_cost: float,
+    tick: float,
 ) -> dict[str, object]:
     first = breakout + 1
     if style == "a":
@@ -300,6 +381,8 @@ def _entry_outcomes(
         "forward_return_20_reason": None if complete else "incomplete_outcome_window",
     }
     risk = entry - stop
+    tiny_risk = risk < max(tick, 0.002 * abs(entry))
+    result["excluded_tiny_risk"] = tiny_risk
     if risk <= 0:
         return result
 
@@ -338,7 +421,7 @@ def _entry_outcomes(
         minimum_before_stop=False if complete and minimum_hit is None else minimum_hit,
         maximum_before_stop=False if complete and maximum_hit is None else maximum_hit,
         net_r=(gross - abs(entry) * round_trip_cost) / risk
-        if gross is not None
+        if gross is not None and not tiny_risk
         else None,
     )
     return result
@@ -351,7 +434,7 @@ def detect_patterns_detailed(
     min_average_value: float = 0,
     include_rejected: bool = False,
     round_trip_cost: float = float(ROUND_TRIP_COST),
-) -> DetectionRun:
+) -> DoubleReversalRun:
     """Return one row per completed entry style or per forming/rejected pair.
 
     Returns and costs are fractions. Outcomes run from entry through the
@@ -370,11 +453,17 @@ def detect_patterns_detailed(
             skipped.add(symbol)
             continue
         skipped.discard(symbol)
+        tick = _observed_tick(group)
         for sign in (1, -1):
             rows.extend(
                 {"symbol": symbol, "timeframe": timeframe, **row}
                 for row in _scan(
-                    group, sign, min_average_value, include_rejected, round_trip_cost
+                    group,
+                    sign,
+                    tick,
+                    min_average_value,
+                    include_rejected,
+                    round_trip_cost,
                 )
             )
     if any(row.get("forward_return_20") is not None for row in rows):
@@ -396,13 +485,16 @@ def detect_patterns_detailed(
                 signed = baseline if row["direction"] == "bullish" else -baseline
                 row["baseline_return_20"] = signed
                 row["excess_return_20"] = row["forward_return_20"] - signed
-    return DetectionRun(
+    adam, eve = _calibrate_shapes(rows)
+    return DoubleReversalRun(
         pl.DataFrame(rows, schema=PATTERN_SCHEMA),
         canonical,
         dropped,
         len(invalid),
         len(skipped),
         "too_short" if skipped else None,
+        adam,
+        eve,
     )
 
 
@@ -424,7 +516,7 @@ def detect_patterns(
 
 
 def summarize_patterns(
-    run: DetectionRun, *, market: str, timeframe: str
+    run: DoubleReversalRun, *, market: str, timeframe: str
 ) -> pl.DataFrame:
     completed = run.patterns.filter(pl.col("state") == "completed")
     rows = []
@@ -463,6 +555,10 @@ def summarize_patterns(
                 "minimum_before_stop_rate": group["minimum_before_stop"].mean(),
                 "maximum_before_stop_rate": group["maximum_before_stop"].mean(),
                 "expectancy_r": group["net_r"].mean(),
+                "r_samples": group["net_r"].count(),
+                "excluded_tiny_risk": group["excluded_tiny_risk"].sum(),
+                "adam_share_cut": run.adam_share_cut,
+                "eve_share_cut": run.eve_share_cut,
             }
         )
     return pl.DataFrame(rows, schema=SUMMARY_SCHEMA)

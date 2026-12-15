@@ -1,10 +1,13 @@
 """Transaction boundaries for pi readers and writers."""
 
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import asyncpg
+
+logger = logging.getLogger(__name__)
 
 AT_PI_READ_DSN = "AT_PI_READ_DSN"
 AT_PI_WRITE_DSN = "AT_PI_WRITE_DSN"
@@ -26,7 +29,12 @@ async def pi_read_transaction(
     try:
         async with connection.transaction(readonly=True, isolation=isolation):
             yield connection
-    except asyncpg.PostgresError:
+    except asyncpg.PostgresError as exc:
+        logger.error(
+            "pi 읽기 트랜잭션 실패: error=%s sqlstate=%s",
+            type(exc).__name__,
+            getattr(exc, "sqlstate", None),
+        )
         raise RuntimeError("pi read transaction failed") from None
     finally:
         await connection.close()

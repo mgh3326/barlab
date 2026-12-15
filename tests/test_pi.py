@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -64,3 +65,26 @@ def test_pi_write_uses_writer_dsn_and_rolls_back_on_failure(monkeypatch):
         is pi.asyncpg.PostgresError
     )
     conn.close.assert_awaited_once()
+
+
+def test_pi_read_transaction_logs_class_and_sqlstate_without_values(
+    monkeypatch, caplog
+):
+    secret = "SECRET-VALUE-42883"
+    conn = MagicMock()
+    conn.close = AsyncMock()
+    error = pi.asyncpg.UndefinedFunctionError(f"operator does not exist: {secret}")
+    conn.transaction.return_value.__aenter__ = AsyncMock(side_effect=error)
+    monkeypatch.setattr(pi.asyncpg, "connect", AsyncMock(return_value=conn))
+    monkeypatch.setenv("AT_PI_READ_DSN", "synthetic-reader")
+
+    async def access():
+        async with pi.pi_read_transaction():
+            pass
+
+    with caplog.at_level(logging.ERROR, logger="barlab.pi"):
+        with pytest.raises(RuntimeError, match="^pi read transaction failed$"):
+            asyncio.run(access())
+    assert "UndefinedFunctionError" in caplog.text
+    assert "42883" in caplog.text
+    assert secret not in caplog.text

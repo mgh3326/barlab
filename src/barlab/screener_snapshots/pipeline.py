@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -37,6 +37,38 @@ VALUE_COLUMNS = (
     "source",
 )
 UPSERT_COLUMNS = VALUE_COLUMNS + ("computed_at", "updated_at")
+
+#: Stored decimal scales of public.invest_screener_snapshots, pinned to
+#: auto_trader ``afae3b151`` (``app/models/invest_screener_snapshot.py``):
+#: prices at 6, rates at 4, money totals at 2. AT's builder writes full-precision
+#: Decimals and PostgreSQL rounds to these scales on assignment (half away from
+#: zero, which is ``ROUND_HALF_UP``), so recomputed values are quantized to the
+#: same scales before diffing and before writing.
+COLUMN_SCALES = {
+    "latest_close": 6,
+    "prev_close": 6,
+    "change_amount": 6,
+    "change_rate": 4,
+    "week_change_rate": 4,
+    "daily_turnover": 2,
+    "market_cap": 2,
+    "support_price": 6,
+    "dist_to_support_pct": 4,
+}
+
+
+def quantize_value(column: str, value: Any) -> Any:
+    """Round a recomputed value to its stored AT column scale, if it has one."""
+    if isinstance(value, Decimal) and column in COLUMN_SCALES and value.is_finite():
+        return value.quantize(
+            Decimal(1).scaleb(-COLUMN_SCALES[column]), rounding=ROUND_HALF_UP
+        )
+    return value
+
+
+def quantize_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy of ``row`` with every Decimal at its stored AT column scale."""
+    return {key: quantize_value(key, value) for key, value in row.items()}
 
 
 def _decimal(value: Any) -> Decimal:
@@ -100,11 +132,16 @@ def build_snapshots(
     records = [dict(row) for row in bars]
     if not records:
         return [], {}
+    # Keep closes as exact decimal text: a NUMERIC wider than Decimal128 (seen on
+    # US) makes frame construction itself raise, and metrics parse the text with
+    # ``Decimal`` exactly. Floats never enter the computation.
+    for record in records:
+        close = record["close"]
+        record["close"] = None if close is None else str(close)
     frame = pl.DataFrame(records).with_columns(
         pl.col("time")
         .map_elements(lambda value: _session_day(value, market), return_dtype=pl.Date)
         .alias("session_date"),
-        pl.col("close").cast(pl.Decimal(precision=38, scale=10)),
     )
     # SQL already bounds the input to the completed as-of date and 30 rows per
     # symbol. Keep ordering explicit here to make fixture and query paths equal.

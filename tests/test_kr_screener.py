@@ -300,19 +300,37 @@ class Reader:
         return rows
 
 
-class MixedScaleBarsReader(Reader):
+class ScreenerScaleBarsReader(Reader):
     async def fetch(self, statement, *args):
+        if statement == inputs._UNIVERSE:
+            return source_rows("_UNIVERSE", symbols=[218410, 5990])
         rows = await super().fetch(statement, *args)
+        if statement == inputs._OFFICIAL:
+            assert "close_price::text AS price" in statement
+            return [
+                {
+                    **row,
+                    "price": "73200"
+                    if row["symbol"] == "218410"
+                    else "109000",
+                }
+                for row in rows
+            ]
         if statement == inputs._BARS:
+            assert "END)::text AS close" in statement
+            sessions = trading_sessions_in_range(
+                DAY - timedelta(days=450), DAY
+            )[-253:]
             scales = {
-                "000001": {
-                    DAY: "73200.0",
+                "218410": {
+                    DAY: "73200",
                     PREVIOUS: "70700",
-                    date(2026, 12, 10): "67600.0",
+                    date(2026, 12, 10): "67600",
+                    sessions[-51]: "60000",
                 },
-                "000002": {
-                    DAY: "122.0000000",
-                    PREVIOUS: "100.00",
+                "005990": {
+                    DAY: "109000",
+                    sessions[-21]: "100000",
                 },
             }
             return [
@@ -441,16 +459,18 @@ def test_one_day_return_uses_reference_decimal_scale():
     assert str(actual) == "22.00"
 
 
-def test_input_loader_preserves_mixed_close_scales():
-    preset = PRESETS["momentum_large_cap"]
+def test_input_loader_matches_screener_numeric_scale():
     session = asyncio.run(
-        inputs.load_inputs(MixedScaleBarsReader(), DAY, CUTOFF, (preset,))
+        inputs.load_inputs(
+            ScreenerScaleBarsReader(),
+            DAY,
+            CUTOFF,
+            (PRESETS["momentum_large_cap"], PRESETS["frgn_buying_momentum"]),
+        )
     )
 
-    assert str(session.universe["000001"]["ret_1d"]) == str(
-        (Decimal("73200.0") / Decimal("70700") - 1) * 100
-    )
-    assert str(session.universe["000002"]["ret_1d"]) == "22.00000"
+    assert str(session.universe["218410"]["rs_50"]) == "0.22000"
+    assert str(session.universe["005990"]["rs_20"]) == "0.09000"
 
 
 def test_grade_publication_parity(golden):

@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from barlab.screener_snapshots import pipeline, store
+from barlab.screener_snapshots.cli import run
+from tests.aio import aio
+
+DAY = date(2026, 5, 12)
+
+
+def bars(symbol: str, closes: list[int], *, market: str, volume: int) -> list[dict]:
+    timezone = ZoneInfo("Asia/Seoul" if market == "kr" else "America/New_York")
+    return [
+        {
+            "symbol": symbol,
+            "time": datetime.combine(
+                DAY - timedelta(days=len(closes) - index - 1),
+                time(15),
+                tzinfo=timezone,
+            ).astimezone(UTC),
+            "close": Decimal(value),
+            "volume": Decimal(volume),
+        }
+        for index, value in enumerate(closes)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("market", "symbol", "closes", "volume", "golden"),
+    [
+        (
+            "kr",
+            "005930",
+            [100, 101, 99, 100, 101, 102],
+            1000,
+            {
+                "snapshot_date": DAY,
+                "latest_close": Decimal("102"),
+                "prev_close": Decimal("101"),
+                "change_amount": Decimal("1"),
+                "change_rate": Decimal("0.9900990099009900990099009901"),
+                "consecutive_up_days": 3,
+                "week_change_rate": Decimal("0.9900990099009900990099009901"),
+                "closes_window": [100.0, 101.0, 99.0, 100.0, 101.0, 102.0],
+                "daily_volume": 1000,
+                "daily_turnover": Decimal("102000"),
+                "source": "kis",
+            },
+        ),
+        (
+            "us",
+            "AAPL",
+            [10, 11, 12, 13, 14],
+            200,
+            {
+                "snapshot_date": DAY,
+                "latest_close": Decimal("14"),
+                "prev_close": Decimal("13"),
+                "change_amount": Decimal("1"),
+                "change_rate": Decimal("7.692307692307692307692307692"),
+                "consecutive_up_days": None,
+                "week_change_rate": Decimal("40"),
+                "closes_window": [10.0, 11.0, 12.0, 13.0, 14.0],
+                "daily_volume": 200,
+                "daily_turnover": Decimal("2800"),
+                "source": "yahoo",
+            },
+        ),
+        (
+            "kr",
+            "000001",
+            [5, 4],
+            9,
+            {
+                "snapshot_date": DAY,
+                "latest_close": Decimal("4"),
+                "prev_close": Decimal("5"),
+                "change_amount": Decimal("-1"),
+                "change_rate": Decimal("-20"),
+                "consecutive_up_days": None,
+                "week_change_rate": None,
+                "closes_window": [5.0, 4.0],
+                "daily_volume": 9,
+                "daily_turnover": Decimal("36"),
+                "source": "kis",
+            },
+        ),
+    ],
+)
+def test_golden_parity_with_at_builder_afae3b151(
+    market, symbol, closes, volume, golden
+) -> None:
+    """Golden fields are from the pinned AT derive_metrics/builder contract."""
+    planned, _ = pipeline.build_snapshots(
+        market, bars(symbol, closes, market=market, volume=volume), today=DAY
+    )
+    assert len(planned) == 1
+    for key, expected in golden.items():
+        assert planned[0][key] == expected
+
+
+class FakeConn:
+    def __init__(self, bars_rows=(), stored_rows=()):
+        self.bars_rows = list(bars_rows)
+        self.stored_rows = list(stored_rows)
+        self.calls: list[str] = []
+        self.executions = []
+
+    async def fetch(self, sql, *args):
+        self.calls.append(sql)
+        if "invest_screener_snapshots" in sql:
+            return self.stored_rows
+        if "kr_candles_1d" in sql or "us_candles_1d" in sql:
+            return self.bars_rows
+        raise AssertionError(sql)
+
+    async def executemany(self, sql, args):
+        self.executions.append((sql, args))
+
+    class Transaction:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    def transaction(self):
+        return self.Transaction()
+
+
+@pytest.mark.parametrize("market", ["kr", "us"])
+@aio
+async def test_one_set_based_bars_query_and_unchanged_rerun_writes_nothing(market):
+    symbol = "005930" if market == "kr" else "AAPL"
+    raw = bars(symbol, [100, 101, 102, 103, 104, 105], market=market, volume=10)
+    plan, _ = pipeline.build_snapshots(market, raw, today=DAY)
+    stored = dict(plan[0])
+    reader = FakeConn(
+        bars_rows=[{"symbol": symbol, **row} for row in raw], stored_rows=[stored]
+    )
+    writer = FakeConn(stored_rows=[stored])
+
+    result = await run(market, DAY, commit=True, reader=reader, writer=writer)
+
+    assert result["changed"] == 0
+    assert result["written"] == 0
+    assert writer.executions == []
+    assert sum("candles_1d" in sql for sql in reader.calls) == 1
+    assert "row_number() OVER" in reader.calls[0]
+
+
+@aio
+async def test_missing_bars_use_at_unavailable_ohlcv_reason():
+    reader = FakeConn(bars_rows=[{"symbol": "EMPTY", "time": None}])
+    result = await run("us", DAY, reader=reader)
+    assert result["built"] == 0
+    assert result["missing_reasons"] == {"unavailable OHLCV data": 1}
+
+
+def test_upsert_column_set_matches_at_repository():
+    sql = store.upsert_sql()
+    for column in pipeline.VALUE_COLUMNS:
+        assert f"{column} = EXCLUDED.{column}" in sql
+    for column in ("market = EXCLUDED.market", "symbol = EXCLUDED.symbol", "snapshot_date = EXCLUDED.snapshot_date"):
+        assert column not in sql
+    assert "computed_at = clock_timestamp()" in sql
+    assert "updated_at = clock_timestamp()" in sql
+

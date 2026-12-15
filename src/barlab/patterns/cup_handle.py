@@ -1071,7 +1071,7 @@ _PI_DAILY_SQL = {
         ORDER BY c.symbol, c.time
     """,
     "us": """
-        SELECT c.symbol, c.time,
+        SELECT c.symbol, c.exchange AS venue, c.time,
                c.open::float8 AS open, c.high::float8 AS high,
                c.low::float8 AS low, c.close::float8 AS close,
                c.volume::float8 AS volume, c.value::float8 AS value
@@ -1111,7 +1111,10 @@ def _records_frame(records: Sequence[Any]) -> pl.DataFrame:
     rows = []
     for record in records:
         row = dict(record)
-        rows.append({name: row[name] for name in BAR_COLUMNS})
+        values = {name: row[name] for name in BAR_COLUMNS}
+        if "venue" in row:
+            values["venue"] = row["venue"]
+        rows.append(values)
     if not rows:
         return pl.DataFrame(
             schema={
@@ -1169,29 +1172,62 @@ async def load_pattern_bars(
     if bool(symbols) == (top_n is not None):
         raise ValueError("1h/4h 패턴에는 --symbols 또는 --top-n 중 하나가 필요합니다")
     if symbols:
-        selected = list(
+        requested = list(
             dict.fromkeys(symbol.strip() for symbol in symbols if symbol.strip())
         )
-        if not selected:
+        if not requested:
             raise ValueError("--symbols에 종목 코드를 입력하세요")
     else:
         if top_n is None or top_n < 1:
             raise ValueError("--top-n은 1 이상이어야 합니다")
+
+    daily = None
+    if top_n is not None or market == "us":
         daily = await daily_loader(market, "1d", None)
-        selected = _top_value_symbols(daily, top_n)
-        if not selected:
-            logger.warning("최근 20거래일 일봉 거래대금 자료가 있는 종목이 없습니다")
+    if top_n is not None:
+        if market == "upbit":
+            daily = daily.filter(pl.col("symbol").str.starts_with("KRW-"))
+        selected_series = _top_value_series(
+            daily, top_n, include_venue=(market == "us")
+        )
+        if market != "us":
+            fixed_venue = {"kr": "KRX", "upbit": "upbit", "binance": "binance"}[market]
+            selected_series = [
+                (symbol, fixed_venue) for symbol, _venue in selected_series
+            ]
+        if not selected_series:
+            logger.warning(
+                "지원되는 최근 20거래일 일봉 거래대금 자료가 있는 종목이 없습니다"
+            )
+    elif market == "us":
+        assert daily is not None
+        venue_by_symbol = _latest_listing_venues(daily)
+        selected_series = []
+        for symbol in requested:
+            venue = venue_by_symbol.get(symbol)
+            if venue is None:
+                logger.warning(
+                    "종목 %s의 지원 상장 거래소를 일봉에서 찾지 못했습니다", symbol
+                )
+                continue
+            selected_series.append((symbol, venue))
+    else:
+        selected_series = []
+        supported = requested
+        if market == "upbit":
+            supported = [symbol for symbol in requested if symbol.startswith("KRW-")]
+            for symbol in set(requested) - set(supported):
+                logger.warning(
+                    "종목 %s는 Upbit KRW 분봉 API 범위 밖이라 건너뜁니다", symbol
+                )
+        fixed_venue = {"kr": "KRX", "upbit": "upbit", "binance": "binance"}[market]
+        selected_series.extend((symbol, fixed_venue) for symbol in supported)
     from . import chart_api
 
-    api_market, venue = {
-        "kr": ("kr", "KRX"),
-        "us": ("us", "SIP"),
-        "upbit": ("crypto", "upbit"),
-        "binance": ("crypto", "binance"),
-    }[market]
+    api_market = "crypto" if market in {"upbit", "binance"} else market
     semaphore = asyncio.Semaphore(4)
 
-    async def request(symbol: str) -> pl.DataFrame:
+    async def request(symbol: str, venue: str) -> pl.DataFrame:
         async with semaphore:
             try:
                 return await chart_api.load_bars(
@@ -1205,7 +1241,9 @@ async def load_pattern_bars(
                 logger.warning("종목 %s chart-api 자료 누락: %s", symbol, exc)
                 return pl.DataFrame()
 
-    frames = await asyncio.gather(*(request(symbol) for symbol in selected))
+    frames = await asyncio.gather(
+        *(request(symbol, venue) for symbol, venue in selected_series)
+    )
     frames = [frame for frame in frames if not frame.is_empty()]
     if not frames:
         return pl.DataFrame(
@@ -1223,11 +1261,18 @@ async def load_pattern_bars(
     return pl.concat(frames, how="diagonal_relaxed").sort("symbol", "time")
 
 
-def _top_value_symbols(daily: pl.DataFrame, count: int) -> list[str]:
+def _top_value_series(
+    daily: pl.DataFrame, count: int, *, include_venue: bool = False
+) -> list[tuple[str, str]]:
     if daily.is_empty() or "value" not in daily.columns:
         return []
+    keys = (
+        ["symbol", "venue"]
+        if include_venue and "venue" in daily.columns
+        else ["symbol"]
+    )
     ranked = []
-    for symbol, frame in daily.sort("time").group_by("symbol", maintain_order=True):
+    for identity, frame in daily.sort("time").group_by(keys, maintain_order=True):
         tail = frame.tail(20)
         if (
             tail.height != 20
@@ -1235,11 +1280,30 @@ def _top_value_symbols(daily: pl.DataFrame, count: int) -> list[str]:
             or tail["value"].is_nan().any()
         ):
             continue
-        ranked.append((symbol[0], float(tail["value"].mean())))
+        symbol = identity[0] if isinstance(identity, tuple) else identity
+        venue = identity[1] if len(keys) == 2 else ""
+        ranked.append((symbol, venue, float(tail["value"].mean())))
     return [
-        symbol
-        for symbol, _ in sorted(ranked, key=lambda item: (-item[1], item[0]))[:count]
+        (symbol, venue)
+        for symbol, venue, _value in sorted(
+            ranked, key=lambda item: (-item[2], item[0], item[1])
+        )[:count]
     ]
+
+
+def _top_value_symbols(daily: pl.DataFrame, count: int) -> list[str]:
+    return [symbol for symbol, _venue in _top_value_series(daily, count)]
+
+
+def _latest_listing_venues(daily: pl.DataFrame) -> dict[str, str]:
+    if daily.is_empty() or "venue" not in daily.columns:
+        return {}
+    mapping = {}
+    for row in daily.sort("symbol", "time").iter_rows(named=True):
+        venue = row.get("venue")
+        if venue in {"NASD", "NYSE", "AMEX"}:
+            mapping[row["symbol"]] = venue
+    return mapping
 
 
 def _write_csv(frame: pl.DataFrame, target: Path | None) -> None:

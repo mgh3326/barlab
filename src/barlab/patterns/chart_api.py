@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
@@ -21,13 +22,16 @@ _INTERVAL = {
     "1h": timedelta(hours=1),
     "4h": timedelta(hours=4),
 }
-_PAGE_BARS = 1440
+_PAGE_INPUT_MINUTES = 1440
 _MISSING_STATUSES = {"not_collected", "incomplete", "no_trade"}
 _KNOWN_STATUSES = _MISSING_STATUSES | {"confirmed", "forming"}
 
 
 class ChartApiUnavailable(RuntimeError):
     """A chart series is temporarily unavailable (503 or busy)."""
+
+
+logger = logging.getLogger(__name__)
 
 
 def _endpoint(base_url: str) -> str:
@@ -63,10 +67,7 @@ def _json_request(
         raise RuntimeError("chart-api returned invalid JSON") from None
     if not isinstance(payload, Mapping):
         raise RuntimeError("chart-api response is not an object")
-    fill = payload.get("fill")
-    if isinstance(fill, Mapping) and fill.get("state") == "busy":
-        raise ChartApiUnavailable("chart-api series busy")
-    if payload.get("error") == "busy":
+    if payload.get("error") == "busy" and not isinstance(payload.get("bars"), list):
         raise ChartApiUnavailable("chart-api series busy")
     if not isinstance(payload.get("bars"), list):
         raise RuntimeError("chart-api response has no bars array")
@@ -138,6 +139,18 @@ def fetch_page(
         },
         opener=opener,
     )
+    fill = payload.get("fill")
+    if (isinstance(fill, Mapping) and fill.get("state") == "busy") or payload.get(
+        "error"
+    ) == "busy":
+        missing_from = fill.get("span_from") if isinstance(fill, Mapping) else None
+        missing_until = fill.get("span_until") if isinstance(fill, Mapping) else None
+        logger.warning(
+            "종목 %s chart-api busy: 구간 %s–%s의 미수집 분봉이 있을 수 있습니다",
+            symbol,
+            missing_from or start.isoformat(),
+            missing_until or end.isoformat(),
+        )
     rows = [
         row
         for bar in payload["bars"]
@@ -205,9 +218,12 @@ async def load_bars(
     )
     frames = []
     while start < now:
-        end = min(start + _INTERVAL[interval] * _PAGE_BARS, now)
-        frames.append(
-            await asyncio.to_thread(
+        end = min(
+            start + timedelta(minutes=_PAGE_INPUT_MINUTES),
+            now,
+        )
+        try:
+            page = await asyncio.to_thread(
                 fetch_page,
                 base_url=base_url,
                 token=token,
@@ -219,7 +235,16 @@ async def load_bars(
                 end=end,
                 opener=opener,
             )
-        )
+        except ChartApiUnavailable as exc:
+            logger.warning(
+                "종목 %s chart-api 구간 %s–%s를 결측 처리합니다: %s",
+                symbol,
+                start.isoformat(),
+                end.isoformat(),
+                exc,
+            )
+        else:
+            frames.append(page)
         start = end
     frames = [frame for frame in frames if not frame.is_empty()]
     return (

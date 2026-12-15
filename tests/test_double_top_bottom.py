@@ -1,3 +1,5 @@
+import argparse
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
@@ -288,6 +290,49 @@ def test_cli_writes_completed_patterns_and_grouped_summary(
     summary = pl.read_csv(StringIO(capsys.readouterr().out))
     assert summary.height == 10
     assert summary["completed_patterns"].sum() == 2
+
+
+def test_intraday_cli_routes_through_shared_chart_loader(monkeypatch):
+    from types import SimpleNamespace
+
+    from barlab.patterns import double_top_bottom
+
+    calls = []
+
+    async def load_pattern_bars(
+        market, timeframe, since, *, symbols, top_n, daily_loader
+    ):
+        calls.append((market, timeframe, since, symbols, top_n, daily_loader))
+        return pl.DataFrame()
+
+    monkeypatch.setattr(double_top_bottom, "load_pattern_bars", load_pattern_bars)
+    monkeypatch.setattr(
+        double_top_bottom,
+        "detect_patterns_detailed",
+        lambda *_args, **_kwargs: SimpleNamespace(patterns=pl.DataFrame()),
+    )
+    monkeypatch.setattr(
+        double_top_bottom,
+        "summarize_patterns",
+        lambda *_args, **_kwargs: pl.DataFrame(),
+    )
+    monkeypatch.setattr(double_top_bottom, "_write_csv", lambda *_args: None)
+    args = argparse.Namespace(
+        market="upbit",
+        timeframe="4h",
+        since=None,
+        symbols=("KRW-BTC",),
+        top_n=None,
+        liquidity_floor=0,
+        include_rejected=False,
+        round_trip_cost=0.0,
+        state="all",
+        out=None,
+    )
+
+    assert asyncio.run(double_top_bottom.run(args)) == 0
+    assert len(calls) == 1
+    assert calls[0][0:5] == ("upbit", "4h", None, ("KRW-BTC",), None)
 
 
 def test_next_open_beyond_maximum_exits_at_entry():

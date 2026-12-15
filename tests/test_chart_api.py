@@ -112,21 +112,67 @@ def test_chart_page_reports_503_as_series_unavailable():
         )
 
 
-def test_chart_page_reports_busy_fill_as_series_unavailable():
-    with pytest.raises(chart_api.ChartApiUnavailable, match="busy"):
-        chart_api.fetch_page(
+def test_chart_page_busy_fill_keeps_confirmed_bars_and_warns(caplog):
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    with caplog.at_level("WARNING"):
+        frame = chart_api.fetch_page(
             base_url="http://127.0.0.1:8793",
             token="test-token",
             market="crypto",
             venue="upbit",
             symbol="KRW-BTC",
             interval="1h",
-            start=datetime(2026, 12, 1, tzinfo=UTC),
-            end=datetime(2026, 12, 2, tzinfo=UTC),
+            start=start,
+            end=start + timedelta(days=1),
             opener=lambda *_args, **_kwargs: _Response(
-                {"fill": {"state": "busy"}, "bars": []}
+                {
+                    "fill": {"state": "busy"},
+                    "store": "research",
+                    "bars": [_confirmed()],
+                }
             ),
         )
+    assert frame.height == 1
+    assert "busy" in caplog.text
+
+
+def test_busy_later_page_keeps_confirmed_bars_from_both_pages(caplog):
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    requested = 0
+
+    def opener(_request, **_kwargs):
+        nonlocal requested
+        requested += 1
+        if requested == 1:
+            return _Response({"bars": [_confirmed()]})
+        return _Response(
+            {
+                "fill": {"state": "busy"},
+                "bars": [_confirmed("2026-12-02T00:00:00Z")],
+            }
+        )
+
+    with caplog.at_level("WARNING"):
+        frame = asyncio.run(
+            chart_api.load_bars(
+                market="crypto",
+                venue="upbit",
+                symbol="KRW-BTC",
+                interval="1h",
+                since=start.date(),
+                base_url="http://127.0.0.1:8793",
+                token="test-token",
+                now=start + timedelta(hours=48),
+                opener=opener,
+            )
+        )
+
+    assert requested == 2
+    assert frame["time"].to_list() == [
+        start,
+        start + timedelta(days=1),
+    ]
+    assert "busy" in caplog.text
 
 
 def test_top_n_uses_latest_twenty_daily_values():
@@ -155,7 +201,7 @@ def test_pattern_loader_limits_concurrency_and_skips_busy_symbols(monkeypatch):
     daily = pl.DataFrame(
         [
             {"symbol": symbol, "time": start + timedelta(days=i), "value": 1.0}
-            for symbol in ("A", "B", "C", "D", "E")
+            for symbol in ("KRW-A", "KRW-B", "KRW-C", "KRW-D", "KRW-E")
             for i in range(20)
         ]
     )
@@ -179,7 +225,7 @@ def test_pattern_loader_limits_concurrency_and_skips_busy_symbols(monkeypatch):
         maximum = max(maximum, active)
         await asyncio.sleep(0.01)
         active -= 1
-        if kwargs["symbol"] == "E":
+        if kwargs["symbol"] == "KRW-E":
             raise chart_api.ChartApiUnavailable("busy")
         return pl.DataFrame(
             [
@@ -203,9 +249,9 @@ def test_pattern_loader_limits_concurrency_and_skips_busy_symbols(monkeypatch):
         )
     )
 
-    assert sorted(called) == ["A", "B", "C", "D", "E"]
+    assert sorted(called) == ["KRW-A", "KRW-B", "KRW-C", "KRW-D", "KRW-E"]
     assert maximum <= 4
-    assert set(frame["symbol"].to_list()) == {"A", "B", "C", "D"}
+    assert set(frame["symbol"].to_list()) == {"KRW-A", "KRW-B", "KRW-C", "KRW-D"}
 
 
 def test_intraday_pattern_loader_requires_symbol_selection():
@@ -219,3 +265,185 @@ def test_intraday_cli_parser_accepts_comma_separated_symbols():
     )
     assert args.symbols == ("KRW-BTC", "KRW-ETH")
     assert args.top_n is None
+
+
+@pytest.mark.parametrize("interval", ["1h", "4h"])
+def test_api_pagination_uses_1440_input_minute_budget(interval):
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    end = start + timedelta(hours=48)
+    requested = []
+
+    def opener(request, **_kwargs):
+        requested.append(parse_qs(urlsplit(request.full_url).query))
+        return _Response({"bars": []})
+
+    frame = asyncio.run(
+        chart_api.load_bars(
+            market="crypto",
+            venue="upbit",
+            symbol="KRW-BTC",
+            interval=interval,
+            since=start.date(),
+            base_url="http://127.0.0.1:8793",
+            token="test-token",
+            now=end,
+            opener=opener,
+        )
+    )
+
+    assert frame.is_empty()
+    assert len(requested) == 2
+    for query in requested:
+        from_time = datetime.fromisoformat(query["from"][0].replace("Z", "+00:00"))
+        to_time = datetime.fromisoformat(query["to"][0].replace("Z", "+00:00"))
+        assert (to_time - from_time) <= timedelta(minutes=1440)
+
+
+def test_us_symbol_uses_listing_exchange_from_daily_bars(monkeypatch):
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    daily = pl.DataFrame(
+        [
+            {
+                "symbol": "AAPL",
+                "venue": "NYSE",
+                "time": start + timedelta(days=i),
+                "value": 100.0,
+            }
+            for i in range(20)
+        ]
+    )
+    requested = []
+
+    async def daily_loader(market, timeframe, since):
+        assert (market, timeframe, since) == ("us", "1d", None)
+        return daily
+
+    async def fake_load_bars(**kwargs):
+        requested.append(kwargs)
+        return pl.DataFrame(
+            [
+                {
+                    "symbol": kwargs["symbol"],
+                    "time": start,
+                    "open": 1.0,
+                    "high": 2.0,
+                    "low": 0.5,
+                    "close": 1.5,
+                    "volume": 2.0,
+                    "value": 3.0,
+                }
+            ]
+        )
+
+    monkeypatch.setattr(chart_api, "load_bars", fake_load_bars)
+    frame = asyncio.run(
+        cup_handle.load_pattern_bars(
+            "us",
+            "1h",
+            date(2026, 11, 20),
+            symbols=("AAPL",),
+            daily_loader=daily_loader,
+        )
+    )
+
+    assert frame.height == 1
+    assert requested[0]["market"] == "us"
+    assert requested[0]["venue"] == "NYSE"
+
+
+def test_us_top_n_keeps_listing_exchange_with_ranked_symbol(monkeypatch):
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    daily = pl.DataFrame(
+        [
+            {
+                "symbol": symbol,
+                "venue": venue,
+                "time": start + timedelta(days=i),
+                "value": value,
+            }
+            for symbol, venue, value in (
+                ("AAPL", "NYSE", 200.0),
+                ("MSFT", "NASD", 100.0),
+            )
+            for i in range(20)
+        ]
+    )
+    requested = []
+
+    async def daily_loader(_market, _timeframe, _since):
+        return daily
+
+    async def fake_load_bars(**kwargs):
+        requested.append(kwargs)
+        return pl.DataFrame(
+            [
+                {
+                    "symbol": kwargs["symbol"],
+                    "time": start,
+                    "open": 1.0,
+                    "high": 2.0,
+                    "low": 0.5,
+                    "close": 1.5,
+                    "volume": 2.0,
+                    "value": 3.0,
+                }
+            ]
+        )
+
+    monkeypatch.setattr(chart_api, "load_bars", fake_load_bars)
+    frame = asyncio.run(
+        cup_handle.load_pattern_bars(
+            "us", "1h", None, top_n=1, daily_loader=daily_loader
+        )
+    )
+
+    assert frame["symbol"].to_list() == ["AAPL"]
+    assert [(request["symbol"], request["venue"]) for request in requested] == [
+        ("AAPL", "NYSE")
+    ]
+
+
+def test_upbit_top_n_filters_to_krw_before_ranking(monkeypatch):
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    daily = pl.DataFrame(
+        [
+            {
+                "symbol": symbol,
+                "time": start + timedelta(days=i),
+                "value": value,
+            }
+            for symbol, value in (("KRW-BTC", 10.0), ("USDT-BTC", 1_000.0))
+            for i in range(20)
+        ]
+    )
+    requested = []
+
+    async def daily_loader(_market, _timeframe, _since):
+        return daily
+
+    async def fake_load_bars(**kwargs):
+        requested.append(kwargs)
+        return pl.DataFrame(
+            [
+                {
+                    "symbol": kwargs["symbol"],
+                    "time": start,
+                    "open": 1.0,
+                    "high": 2.0,
+                    "low": 0.5,
+                    "close": 1.5,
+                    "volume": 2.0,
+                    "value": 3.0,
+                }
+            ]
+        )
+
+    monkeypatch.setattr(chart_api, "load_bars", fake_load_bars)
+    frame = asyncio.run(
+        cup_handle.load_pattern_bars(
+            "upbit", "4h", None, top_n=1, daily_loader=daily_loader
+        )
+    )
+
+    assert frame["symbol"].to_list() == ["KRW-BTC"]
+    assert [request["symbol"] for request in requested] == ["KRW-BTC"]

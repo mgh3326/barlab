@@ -12,6 +12,7 @@ import pytest
 from barlab.kr_screener import cli, inputs, store
 from barlab.kr_screener.catalog import PRESETS
 from barlab.kr_screener.evaluation import evaluate
+from barlab.kr_screener.technicals import technical_metrics
 from barlab.session import KST
 from barlab.signals.krx_calendar import trading_sessions_in_range
 
@@ -378,6 +379,24 @@ def test_preset_publication_parity(golden):
         for key in PARITY_PRESETS
     }
     assert json.loads(store.dumps(actual)) == golden["runs"]
+
+
+@pytest.mark.parametrize(
+    ("periods", "latest", "base", "expected"),
+    [
+        (50, "122.00", "100.00", "0.22000"),
+        (20, "109.00", "100.00", "0.09000"),
+    ],
+)
+def test_relative_strength_preserves_decimal_scale(periods, latest, base, expected):
+    trail = [
+        (Decimal(latest if index == periods else base), None, None, None)
+        for index in range(periods + 1)
+    ]
+
+    actual = technical_metrics(trail, {f"rs_{periods}"})[f"rs_{periods}"]
+
+    assert str(actual) == expected
 
 
 def test_grade_publication_parity(golden):

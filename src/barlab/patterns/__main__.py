@@ -12,4 +12,9 @@ if sys.argv[1:2] == ["consolidation"]:
 
     sys.exit(main(sys.argv[2:]))
 
+if sys.argv[1:2] == ["double-top-bottom"]:
+    from .double_top_bottom import main
+
+    sys.exit(main(sys.argv[2:]))
+
 sys.exit(main())

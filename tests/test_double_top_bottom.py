@@ -6,9 +6,11 @@ import polars as pl
 import pytest
 
 from barlab.patterns.double_top_bottom import (
+    REJECTION_REASONS,
     detect_patterns,
     detect_patterns_detailed,
     summarize_patterns,
+    sweep_patterns,
 )
 
 _SWINGS = {
@@ -419,7 +421,9 @@ def test_cli_calibrates_once_per_completed_pair(monkeypatch, tmp_path, capsys):
     summary = pl.read_csv(StringIO(capsys.readouterr().out))
     assert summary["market"].unique().item() == "upbit"
     assert summary["timeframe"].unique().item() == "4h"
-    assert summary["rejected_too_small"].to_list() == [0] * 10
+    for reason in REJECTION_REASONS:
+        expected = [1 if reason == "no_breakout" else 0] * 10
+        assert summary[f"rejected_{reason}"].to_list() == expected
     assert summary["adam_share_cut"].to_list() == pytest.approx([1 / 3] * 10)
     assert summary["eve_share_cut"].to_list() == pytest.approx(
         [(2 * 1 / 3 + 5 / 9) / 3] * 10
@@ -484,10 +488,15 @@ def test_micro_w_is_rejected_too_small_and_not_summarized(
     rejected = detect_patterns(bars, include_rejected=True)
     assert rejected["state"].to_list() == ["rejected_too_small"]
     run = detect_patterns_detailed(bars)
-    assert run.rejected_too_small == 1
+    expected = dict.fromkeys(REJECTION_REASONS, 0)
+    expected["too_close"] = 1
+    assert run.rejection_counts == expected
     summary = summarize_patterns(run, market="kr", timeframe="1d")
     assert summary["completed_patterns"].sum() == 0
-    assert summary["rejected_too_small"].to_list() == [1] * 10
+    assert summary["rejected_too_close"].to_list() == [1] * 10
+    for reason in REJECTION_REASONS:
+        if reason != "too_close":
+            assert summary[f"rejected_{reason}"].to_list() == [0] * 10
 
     async def load(market, timeframe, since):
         assert (market, timeframe, since) == ("kr", "1d", None)
@@ -510,7 +519,7 @@ def test_micro_w_is_rejected_too_small_and_not_summarized(
     )
     printed = pl.read_csv(StringIO(capsys.readouterr().out))
     assert printed["completed_patterns"].sum() == 0
-    assert printed["rejected_too_small"].to_list() == [1] * 10
+    assert printed["rejected_too_close"].to_list() == [1] * 10
 
 
 def test_low_must_be_pivot_within_five_bars():
@@ -608,7 +617,7 @@ def test_wide_sharp_v_and_rounded_u_land_in_different_terciles():
         ]
     )
     run = detect_patterns_detailed(bars)
-    assert run.rejected_too_small == 0
+    assert sum(run.rejection_counts.values()) == 0
     assert run.adam_share_cut is not None
     assert run.eve_share_cut is not None
     assert run.adam_share_cut < run.eve_share_cut
@@ -621,3 +630,81 @@ def test_wide_sharp_v_and_rounded_u_land_in_different_terciles():
     assert rounded["left_shape"] == rounded["right_shape"] == "eve"
     assert sharp["left_near_share"] <= run.adam_share_cut
     assert rounded["left_near_share"] >= run.eve_share_cut
+
+
+@pytest.mark.parametrize(
+    ("bars_factory", "kwargs", "reason"),
+    [
+        (lambda: _bars(right_offset=-2), {"pivot_order": 18}, "no_pivot"),
+        (lambda: _bars(), {"min_low_separation": 19}, "too_close"),
+        (lambda: _bars(), {"min_height_atr": 10.0}, "too_shallow_atr"),
+        (lambda: _bars(right_offset=-6), {}, "rim_mismatch"),
+        (lambda: _bars(prior=False), {}, "no_prior_trend"),
+        (lambda: _bars(breakout=False), {}, "no_breakout"),
+        (lambda: _bars(prior=False, right_offset=-6), {}, "rim_mismatch"),
+    ],
+)
+def test_rejection_counts_use_first_failed_rule(bars_factory, kwargs, reason):
+    run = detect_patterns_detailed(bars_factory(), **kwargs)
+    expected = dict.fromkeys(REJECTION_REASONS, 0)
+    expected[reason] = 1
+    assert run.rejection_counts == expected
+
+
+def test_sweep_reports_grid_counts_and_style_a_expectancy():
+    bars = _bars()
+    table = sweep_patterns(bars, market="kr", timeframe="1d")
+    assert table.height == 24
+    assert table.columns == [
+        "market",
+        "timeframe",
+        "pivot_order",
+        "min_low_separation",
+        "min_height_atr",
+        "rim_tolerance",
+        "completed",
+        "adam_adam",
+        "adam_eve",
+        "eve_adam",
+        "eve_eve",
+        "expectancy_a",
+    ]
+    row = table.filter(
+        (pl.col("pivot_order") == 5)
+        & (pl.col("min_low_separation") == 10)
+        & (pl.col("min_height_atr") == 2.0)
+        & (pl.col("rim_tolerance") == 0.05)
+    ).row(0, named=True)
+    style_a = (
+        detect_patterns(bars).filter(pl.col("entry_style") == "a").row(0, named=True)
+    )
+    assert row["completed"] == 1
+    assert row["adam_adam"] == 0
+    assert row["adam_eve"] == 1
+    assert row["eve_adam"] == 0
+    assert row["eve_eve"] == 0
+    assert row["expectancy_a"] == pytest.approx(style_a["net_r"])
+
+
+def test_cli_sweep_prints_market_timeframe_grid(monkeypatch, capsys):
+    from io import StringIO
+
+    from barlab.patterns import double_top_bottom
+
+    async def load(market, timeframe, since):
+        assert (market, timeframe, since) == ("kr", "1d", None)
+        return _bars()
+
+    monkeypatch.setattr(double_top_bottom, "load_bars", load)
+    assert (
+        double_top_bottom.main(["--market", "kr", "--timeframe", "1d", "--sweep"]) == 0
+    )
+    table = pl.read_csv(StringIO(capsys.readouterr().out))
+    assert table.height == 24
+    assert table["market"].unique().to_list() == ["kr"]
+    assert table["timeframe"].unique().to_list() == ["1d"]
+    assert table["pivot_order"].unique().sort().to_list() == [3, 5]
+    assert table["min_low_separation"].unique().sort().to_list() == [5, 10]
+    assert table["min_height_atr"].unique().sort().to_list() == [1.0, 1.5, 2.0]
+    assert table["rim_tolerance"].unique().sort().to_list() == [0.05, 0.1]
+    assert table["completed"].to_list() == [1] * 24

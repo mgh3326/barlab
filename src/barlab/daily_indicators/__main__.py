@@ -1,10 +1,11 @@
 """Command-line entry point for settled daily indicator v2."""
 
 import argparse
-import asyncio
 import json
 from datetime import UTC, date, datetime
 
+from barlab.mirror.compare_source import add_source_arguments, run_comparing
+from barlab.mirror.reader import open_read_transaction
 from barlab.pi import pi_read_transaction, pi_write_transaction
 from barlab.signals.pipeline import SignalsRefused
 
@@ -25,13 +26,15 @@ async def run(
     if commit:
         async with pi_write_transaction() as writer:
             await lock_market(writer, market)
-            async with pi_read_transaction() as reader:
+            async with open_read_transaction(pi_read_transaction) as reader:
                 raw = await read_bars(reader, market, start, days[-1])
             keys = await stored_keys(writer, market, days)
             inserted = await insert_rows(writer, plan_rows(market, raw, windows, keys))
         result = {"inserted": inserted}
     else:
-        async with pi_read_transaction(isolation="repeatable_read") as reader:
+        async with open_read_transaction(
+            pi_read_transaction, isolation="repeatable_read"
+        ) as reader:
             raw = await read_bars(reader, market, start, days[-1])
             if compare:
                 stored = await latest_rows(reader, market, days)
@@ -63,20 +66,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--compare", action="store_true", help="diff against stored v2 rows, read-only"
     )
+    add_source_arguments(parser)
     args = parser.parse_args(argv)
     if args.sessions is not None and args.sessions <= 0:
         parser.error("--sessions must be positive")
     if args.commit and args.compare:
         parser.error("--compare cannot be combined with --commit")
     try:
-        return asyncio.run(
-            run(
+        return run_comparing(
+            lambda: run(
                 args.market,
                 args.sessions,
                 args.date,
                 commit=args.commit,
                 compare=args.compare,
-            )
+            ),
+            args,
         )
     except (ConnectionError, RuntimeError, SignalsRefused, ValueError) as exc:
         parser.exit(2, f"{exc}\n")

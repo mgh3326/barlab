@@ -19,11 +19,12 @@ deploy/dagu/barlab-technical-rating/.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from datetime import UTC, date, datetime
 
+from barlab.mirror.compare_source import add_source_arguments, run_comparing
+from barlab.mirror.reader import open_read_transaction
 from barlab.pi import pi_read_transaction
 from barlab.signals.store import connect_writer
 
@@ -44,7 +45,7 @@ async def run(
     if target is None:
         _print({"status": "refused", "reason": "calendar_unknown", "market": market})
         return 2
-    async with pi_read_transaction() as reader:
+    async with open_read_transaction(pi_read_transaction) as reader:
         snapshots = await build_session(reader, market, target)
         if compare and snapshots:
             diff = await compare_session(reader, snapshots, market, target)
@@ -82,6 +83,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         help="recompute --date and diff against the stored rows (read-only)",
     )
     parser.add_argument("--commit", action="store_true")
+    add_source_arguments(parser)
     args = parser.parse_args(argv)
     if args.compare and args.commit:
         parser.error("--compare is read-only and takes no --commit")
@@ -92,8 +94,9 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
-    return asyncio.run(
-        run(args.market, args.date, commit=args.commit, compare=args.compare)
+    return run_comparing(
+        lambda: run(args.market, args.date, commit=args.commit, compare=args.compare),
+        args,
     )
 
 

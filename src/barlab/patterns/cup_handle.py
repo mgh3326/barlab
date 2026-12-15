@@ -14,7 +14,6 @@ bars they identify the daily bar.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import heapq
 import math
 import os
@@ -32,6 +31,11 @@ import asyncpg
 import polars as pl
 
 from barlab.minute_store.db import DSN_ENV as RESEARCH_DSN_ENV
+from barlab.mirror.compare_source import add_source_arguments, run_comparing
+from barlab.mirror.reader import (
+    open_read_transaction,
+    resolve_source,
+)
 from barlab.pi import pi_read_transaction
 
 BAR_COLUMNS = (
@@ -1159,8 +1163,31 @@ def _since_datetime(since: date | None) -> datetime | None:
 
 
 async def _read_pi_daily(market: str, since: date | None) -> pl.DataFrame:
-    async with pi_read_transaction() as reader:
+    async with open_read_transaction(pi_read_transaction) as reader:
         records = await reader.fetch(_PI_DAILY_SQL[market], _since_datetime(since))
+    return _records_frame(records)
+
+
+async def _read_mirror_bars(
+    market: str, timeframe: str, since: date | None
+) -> pl.DataFrame:
+    prefix = market if market in {"kr", "us"} else "crypto"
+    table = f"public.{prefix}_candles_{timeframe}"
+    venue_filter = {
+        "binance": "AND venue = 'BINANCE_SPOT' AND market = 'USDT'",
+        "upbit": "AND venue = 'UPBIT' AND market = 'KRW'",
+    }.get(market, "")
+    sql = f"""
+        SELECT symbol, time,
+               open::float8 AS open, high::float8 AS high,
+               low::float8 AS low, close::float8 AS close,
+               volume::float8 AS volume, value::float8 AS value
+        FROM {table}
+        WHERE ($1::timestamptz IS NULL OR time >= $1) {venue_filter}
+        ORDER BY symbol, time
+    """
+    async with open_read_transaction(pi_read_transaction) as reader:
+        records = await reader.fetch(sql, _since_datetime(since))
     return _records_frame(records)
 
 
@@ -1209,12 +1236,21 @@ async def _read_research_crypto(
 
 async def load_bars(market: str, timeframe: str, since: date | None) -> pl.DataFrame:
     """Load canonical bars through the selected read-only boundary."""
+    source = resolve_source()
     if market in {"kr", "us"}:
-        if timeframe != "1d":
-            raise ValueError(f"{market} {timeframe} is outside this task's data scope")
-        return await _read_pi_daily(market, since)
+        if timeframe == "1d":
+            return await _read_pi_daily(market, since)
+        if timeframe in {"1h", "4h"} and source == "mirror":
+            return await _read_mirror_bars(market, timeframe, since)
+        raise ValueError(f"{market} {timeframe} is outside this task's data scope")
     if market == "upbit" and timeframe == "1d":
         return await _read_pi_daily(market, since)
+    if (
+        market in {"binance", "upbit"}
+        and timeframe in {"4h", "1h"}
+        and source == "mirror"
+    ):
+        return await _read_mirror_bars(market, timeframe, since)
     if market in {"binance", "upbit"} and timeframe in {"1d", "4h", "1h"}:
         return await _read_research_crypto(market, timeframe, since)
     raise ValueError(f"{market} {timeframe} is outside this task's data scope")
@@ -1282,16 +1318,22 @@ def _parser(
         default=0.0,
         help="minimum 20-bar average traded value at the decision bar",
     )
+    add_source_arguments(parser)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.market in {"kr", "us"} and args.timeframe != "1d":
+    if (
+        args.market in {"kr", "us"}
+        and args.timeframe != "1d"
+        and not args.compare_source
+        and resolve_source(args.source) != "mirror"
+    ):
         print("error: no intraday KR/US in this task", file=sys.stderr)
         return 2
     try:
-        return asyncio.run(run(args))
+        return run_comparing(lambda: run(args), args)
     except (RuntimeError, ValueError) as exc:
         # RuntimeError messages here name missing env keys but never print a DSN.
         print(f"error: {exc}", file=sys.stderr)

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import sys
 from collections import deque
 from dataclasses import dataclass, replace
 from datetime import datetime
 
 import polars as pl
+
+from barlab.mirror.compare_source import run_comparing
 
 from .cup_handle import (
     DetectionRun,
@@ -438,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
         "include wedge breakouts rejected by the prior-trend rule",
     ).parse_args(argv)
     try:
-        return asyncio.run(run(args))
+        return run_comparing(lambda: run(args), args)
     except (RuntimeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

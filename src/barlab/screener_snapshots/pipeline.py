@@ -123,7 +123,7 @@ def build_snapshots(
         metrics = derive_metrics(closes)
         latest = group.row(-1, named=True)
         volume_value = latest.get("volume")
-        volume = int(volume_value) if volume_value is not None else None
+        volume = int(_decimal(volume_value)) if volume_value is not None else None
         snapshots.append(
             {
                 "market": market,

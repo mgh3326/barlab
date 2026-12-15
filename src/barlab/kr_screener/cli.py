@@ -1,11 +1,12 @@
 """KR 프리셋 스크리너와 업종 등급을 계산합니다."""
 
 import argparse
-import asyncio
 from collections import defaultdict
 from contextlib import nullcontext
 from datetime import UTC, date, datetime
 
+from barlab.mirror.compare_source import add_source_arguments, run_comparing
+from barlab.mirror.reader import open_read_transaction
 from barlab.pi import pi_read_transaction
 from barlab.signals.store import connect_writer
 
@@ -78,7 +79,7 @@ async def _run(args: argparse.Namespace) -> int:
         presets = (PRESETS[args.preset],)
     cutoff = session_cutoff(day, now, args.cutoff)
 
-    async with pi_read_transaction() as reader:
+    async with open_read_transaction(pi_read_transaction) as reader:
         await reader.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         if args.compare:
             diff = await _compare(reader, day, now, args.cutoff, presets, grades=grades)
@@ -162,10 +163,11 @@ def main(argv: list[str] | None = None) -> int:
             action="store_true",
             help="최신 발행본의 컷오프로 다시 계산해 저장값과 비교합니다. --cutoff로 변경할 수 있습니다.",
         )
+        add_source_arguments(command)
     args = parser.parse_args(argv)
     if args.commit and args.compare:
         parser.error("--compare와 --commit은 함께 사용할 수 없습니다.")
     try:
-        return asyncio.run(_run(args))
+        return run_comparing(lambda: _run(args), args)
     except ValueError as exc:
         parser.error(str(exc))

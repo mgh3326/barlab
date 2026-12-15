@@ -29,6 +29,29 @@ and runs research on the desktop.
   `at_barlab_reader` role and read-only transactions. This PR provides the
   connection layer.
 
+## 로컬 바 미러 / Local bar mirror
+
+일봉 조회를 pi에서 반복하지 않도록 데스크톱 로컬 DuckDB 파일
+(`~/barlab-data/barlab.duckdb`, `BARLAB_DATA_DIR` 또는 `--data-dir`로 변경)에
+필요한 테이블을 증분 동기화합니다. DuckDB 한 파일을 고른 이유는 원자적 트랜잭션,
+자연키 기준 멱등 upsert, 기존 읽기 SQL 재사용이 Parquet 파티션보다 단순하기
+때문입니다. 읽기 명령은 `--source mirror|pi`를 받고, 미러가 동기화된 뒤에는
+`--source`를 생략하면 미러를 사용합니다. 고정 날짜의 두 소스 출력은
+`--compare-source`로 비교할 수 있습니다.
+
+To avoid rescanning pi for daily bars, sync the needed tables incrementally into one
+local DuckDB file (`~/barlab-data/barlab.duckdb`, configured by `BARLAB_DATA_DIR`
+or `--data-dir`). DuckDB was chosen over Parquet partitions for atomic transactions,
+idempotent natural-key upserts, and reusing the existing reader SQL unchanged.
+Reader commands accept `--source mirror|pi` (default mirror once synced) and
+`--compare-source` compares both sources on a fixed date.
+
+```sh
+uv run --locked python -m barlab.mirror sync --market all
+uv run --locked python -m barlab.patterns --market kr --timeframe 1d --source mirror
+uv run --locked python -m barlab.signals --date 2026-12-14 --compare-source
+```
+
 ## 데스크톱 로더 / Desktop loaders
 
 Python 3.13과 uv를 사용합니다. 실제 적재 전 `--dry-run`으로 로컬 코퍼스를

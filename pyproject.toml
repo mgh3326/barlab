@@ -2,7 +2,15 @@
 name = "barlab"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
-dependencies = ["asyncpg", "exchange-calendars", "numpy", "pandas", "polars", "pyarrow"]
+dependencies = [
+    "asyncpg",
+    "duckdb>=2.0.1",
+    "exchange-calendars",
+    "numpy",
+    "pandas",
+    "polars",
+    "pyarrow",
+]
 
 [project.scripts]
 barlab = "barlab.minute_store.cli:main"

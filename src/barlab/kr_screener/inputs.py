@@ -393,7 +393,7 @@ async def load_inputs(
                 _put(
                     values,
                     key,
-                    official_close if key == "price" else row[key],
+                    official_close if key == "price" else _decimal_value(row[key]),
                 )
         if "market_cap" in metric_keys and not any(
             "market_cap" in item for item in universe.values()

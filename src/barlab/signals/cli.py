@@ -25,13 +25,14 @@ The schedule is not registered here; see deploy/dagu/barlab-kr-signals/.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import resource
 import sys
 from collections import Counter
 from datetime import date
 
+from barlab.mirror.compare_source import add_source_arguments, run_comparing
+from barlab.mirror.reader import open_read_transaction
 from barlab.pi import pi_read_transaction
 
 from . import store
@@ -72,7 +73,7 @@ async def _run(day: date | None, *, commit: bool, compare: bool) -> int:
     if compare and commit:
         return _refusal("compare_is_read_only", target)
     try:
-        async with pi_read_transaction() as reader:
+        async with open_read_transaction(pi_read_transaction) as reader:
             try:
                 plan = await plan_session(reader, target, run_day=run_day)
             except SignalsRefused as exc:
@@ -136,6 +137,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--commit", action="store_true")
     group.add_argument("--dry-run", action="store_true")
+    add_source_arguments(parser)
     args = parser.parse_args(argv)
     if args.compare and args.commit:
         parser.error("--compare is read-only and takes no --commit")
@@ -144,7 +146,10 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
-    return asyncio.run(_run(args.date, commit=bool(args.commit), compare=args.compare))
+    return run_comparing(
+        lambda: _run(args.date, commit=bool(args.commit), compare=args.compare),
+        args,
+    )
 
 
 if __name__ == "__main__":

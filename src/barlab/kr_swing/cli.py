@@ -23,11 +23,12 @@ schedule is not registered here; see deploy/dagu/barlab-kr-swing/.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from datetime import date
 
+from barlab.mirror.compare_source import add_source_arguments, run_comparing
+from barlab.mirror.reader import open_read_transaction
 from barlab.pi import pi_read_transaction
 from barlab.signals.krx_calendar import previous_trading_session
 from barlab.signals.pipeline import today_kst
@@ -91,7 +92,7 @@ async def _record(day: date | None, *, commit: bool, compare: bool) -> int:
         reason = commit_refusal(target, run_day, previous)
         if reason is not None:
             return _refusal(reason, session_date=target)
-    async with pi_read_transaction() as reader:
+    async with open_read_transaction(pi_read_transaction) as reader:
         try:
             plan = await plan_session(reader, target, run_day=run_day)
         except SwingRefused as exc:
@@ -130,7 +131,7 @@ async def _label(run_day: date | None, *, commit: bool, compare: bool) -> int:
         return _refusal(reason, run_date=current)
     if compare and commit:
         return _refusal("compare_is_read_only", run_date=current)
-    async with pi_read_transaction() as reader:
+    async with open_read_transaction(pi_read_transaction) as reader:
         if compare:
             diff = await compare_labels(reader, current)
             _print(diff)
@@ -176,6 +177,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         group = command.add_mutually_exclusive_group()
         group.add_argument("--commit", action="store_true")
         group.add_argument("--dry-run", action="store_true")
+        add_source_arguments(command)
     args = parser.parse_args(argv)
     if args.compare and args.commit:
         parser.error("--compare is read-only and takes no --commit")
@@ -186,8 +188,12 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
     commit = bool(args.commit)
     if args.command == "record":
-        return asyncio.run(_record(args.date, commit=commit, compare=args.compare))
-    return asyncio.run(_label(args.run_date, commit=commit, compare=args.compare))
+        return run_comparing(
+            lambda: _record(args.date, commit=commit, compare=args.compare), args
+        )
+    return run_comparing(
+        lambda: _label(args.run_date, commit=commit, compare=args.compare), args
+    )
 
 
 if __name__ == "__main__":

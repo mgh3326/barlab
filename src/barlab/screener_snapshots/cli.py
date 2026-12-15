@@ -10,7 +10,6 @@ called; symbols without stored bars are skipped as ``unavailable OHLCV data``.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from collections import Counter
@@ -18,6 +17,8 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from barlab.mirror.compare_source import add_source_arguments, run_comparing
+from barlab.mirror.reader import open_read_transaction
 from barlab.pi import pi_read_transaction
 from barlab.signals import krx_calendar
 
@@ -38,6 +39,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--commit", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
+    add_source_arguments(parser)
     args = parser.parse_args(argv)
     if args.compare and args.commit:
         parser.error("--compare is read-only and cannot be combined with --commit")
@@ -61,7 +63,7 @@ async def run(
         return symbols, snapshots, missing, stored
 
     if reader is None:
-        async with pi_read_transaction() as conn:
+        async with open_read_transaction(pi_read_transaction) as conn:
             symbols, snapshots, missing, stored = await _load(conn)
     else:
         symbols, snapshots, missing, stored = await _load(reader)
@@ -146,7 +148,8 @@ def _expected_baseline_date(market: str, now: datetime) -> date:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return asyncio.run(_run(_parse(argv)))
+    args = _parse(argv)
+    return run_comparing(lambda: _run(args), args)
 
 
 if __name__ == "__main__":

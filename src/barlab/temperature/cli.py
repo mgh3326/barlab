@@ -19,11 +19,12 @@ The schedule is not registered here; see deploy/dagu/barlab-kr-market-temperatur
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from datetime import date
 
+from barlab.mirror.compare_source import add_source_arguments, run_comparing
+from barlab.mirror.reader import open_read_transaction
 from barlab.pi import pi_read_transaction
 from barlab.signals import krx_calendar
 from barlab.signals.pipeline import today_kst
@@ -62,7 +63,7 @@ async def record(day: date | None, *, commit: bool, compare: bool = False) -> in
     if target > previous or not krx_calendar.is_trading_session(target):
         return _refusal("not_settled_session")
 
-    async with pi_read_transaction() as reader:
+    async with open_read_transaction(pi_read_transaction) as reader:
         if commit and await store.snapshot_exists(reader, target):
             return _already_recorded(target)
         snapshot = await build_snapshot(
@@ -100,6 +101,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         help="recompute --date and diff against the stored row (read-only)",
     )
     parser.add_argument("--commit", action="store_true")
+    add_source_arguments(parser)
     args = parser.parse_args(argv)
     if args.compare and args.commit:
         parser.error("--compare is read-only and takes no --commit")
@@ -110,7 +112,9 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
-    return asyncio.run(record(args.date, commit=args.commit, compare=args.compare))
+    return run_comparing(
+        lambda: record(args.date, commit=args.commit, compare=args.compare), args
+    )
 
 
 if __name__ == "__main__":

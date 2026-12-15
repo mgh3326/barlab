@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import sys
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
 
 import polars as pl
+
+from barlab.mirror.compare_source import run_comparing
 
 from .cup_handle import SUMMARY_SCHEMA as CUP_SUMMARY_SCHEMA
 from .cup_handle import (
@@ -426,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
         "include completed geometry without a clear prior trend",
     ).parse_args(argv)
     try:
-        return asyncio.run(run(args))
+        return run_comparing(lambda: run(args), args)
     except (RuntimeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

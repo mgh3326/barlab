@@ -1,4 +1,4 @@
-"""Read-only transaction boundary for future pi data readers."""
+"""Transaction boundaries for pi readers and writers."""
 
 import os
 from collections.abc import AsyncIterator

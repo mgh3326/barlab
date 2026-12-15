@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
-from math import isfinite
+from math import fma, isfinite
 from statistics import median
 
 import polars as pl
@@ -46,8 +46,8 @@ PRICE_FIELDS = ("open", "high", "low", "close", "volume", "value")
 
 
 def _wilder(seed: float, values: Sequence[float]) -> float | None:
-    # pandas adjust=False, min_periods=14, ignore_na=False. Polars' ewm_mean
-    # rounds the recurrence differently, which changes the stored Decimal text.
+    # AT's ARM64 pandas kernel fuses the weighted multiply-add. Match that
+    # rounding explicitly so the stored Decimal text is portable.
     alpha = 1 / 14
     decay = 1 - alpha
     weight = 1.0
@@ -63,7 +63,7 @@ def _wilder(seed: float, values: Sequence[float]) -> float | None:
             weight *= decay
             if valid:
                 if average != value:
-                    average = (weight * average + alpha * value) / (weight + alpha)
+                    average = fma(weight, average, alpha * value) / (weight + alpha)
                 weight = 1.0
     return average if count >= 14 else None
 

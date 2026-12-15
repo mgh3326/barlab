@@ -1,5 +1,6 @@
 """Bulk input read and append-only persistence for indicator v2."""
 
+import json
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
 from itertools import batched
@@ -22,6 +23,8 @@ _OFFICIAL = """
 _KR_JOIN = """
     LEFT JOIN public.krx_official_daily o
       ON o.symbol = b.symbol AND o.session_date = (b.time AT TIME ZONE 'Asia/Seoul')::date
+     AND o.session_date >= ($1::timestamptz AT TIME ZONE 'Asia/Seoul')::date
+     AND o.session_date < ($2::timestamptz AT TIME ZONE 'Asia/Seoul')::date
 """
 _FIELDS = (
     *KEY,
@@ -90,7 +93,7 @@ async def read_bars(
     cursor = await conn.cursor(candle_query(market), lower, upper)
     chunks = []
     while batch := await cursor.fetch(8192):
-        rows = [(*tuple(row)[:-1], row[-1].encode()) for row in batch]
+        rows = [(*row[:-1], row[-1].encode()) for row in batch]
         chunks.append(pl.DataFrame(rows, schema=BAR_SCHEMA, orient="row"))
     return pl.concat(chunks) if chunks else pl.DataFrame(schema=BAR_SCHEMA)
 
@@ -121,22 +124,15 @@ async def latest_rows(
 
 
 def _insert_args(row: Row) -> tuple:
-    return tuple(
-        str(row[field])
-        if field in NUMERIC_FIELDS and row[field] is not None
-        else row[field]
-        for field in _FIELDS
-    )
+    serialized = {f: str(row[f]) for f in NUMERIC_FIELDS if row[f] is not None}
+    serialized["missing_reasons"] = json.dumps(row["missing_reasons"])
+    return tuple(serialized.get(field, row[field]) for field in _FIELDS)
 
 
 async def insert_rows(conn: asyncpg.Connection, rows: Iterable[Row]) -> int:
-    import json
-
     inserted = 0
     for batch in batched(rows, 250):
-        args = [
-            _insert_args({**row, "missing_reasons": json.dumps(row["missing_reasons"])})
-            for row in batch
-        ]
-        inserted += len(await conn.fetchmany(_INSERT_SQL, args))
+        inserted += len(
+            await conn.fetchmany(_INSERT_SQL, [_insert_args(row) for row in batch])
+        )
     return inserted

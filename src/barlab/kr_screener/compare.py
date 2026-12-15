@@ -14,7 +14,11 @@ def diff_publication(expected: dict, stored: dict | None) -> dict:
         return {"match": False, "reason": "no_stored_run"}
     header = _fields(
         {key: value for key, value in expected.items() if key != "rows"},
-        {key: value for key, value in stored.items() if key not in {"id", "rows"}},
+        {
+            key: value
+            for key, value in stored.items()
+            if key not in {"id", "rows", "computed_at", "preset_scope"}
+        },
     )
     computed_rows = {row["symbol"]: row for row in expected["rows"]}
     stored_rows = {row["symbol"]: row for row in stored["rows"]}

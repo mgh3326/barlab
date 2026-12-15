@@ -25,12 +25,25 @@ _INSERT_ROWS = """
     VALUES ($1, $2, $3, $4::jsonb)
 """
 _LATEST_RUN = """
-    SELECT id, preset_id, preset_version AS version, session_date, cutoff, input_basis,
-           status, checked, passed, undeterminable_symbols, undeterminable, missing_metrics, caveats
-    FROM public.kr_screener_runs
-    WHERE preset_id = $1 AND session_date = $2
-    ORDER BY computed_at DESC, id DESC
-    LIMIT 1
+    WITH latest AS (
+        SELECT id, preset_id, preset_version AS version, session_date, computed_at,
+               cutoff, input_basis, status, checked, passed, undeterminable_symbols,
+               undeterminable, missing_metrics, caveats
+        FROM public.kr_screener_runs
+        WHERE preset_id = $1 AND session_date = $2
+        ORDER BY computed_at DESC, id DESC
+        LIMIT 1
+    )
+    SELECT latest.*, ARRAY(
+        SELECT DISTINCT peer.preset_id
+        FROM public.kr_screener_runs AS peer
+        WHERE peer.preset_id = ANY($3::text[])
+          AND peer.session_date = latest.session_date
+          AND peer.computed_at = latest.computed_at
+          AND peer.cutoff = latest.cutoff AND peer.input_basis = latest.input_basis
+        ORDER BY peer.preset_id
+    ) AS preset_scope
+    FROM latest
 """
 _RUN_ROWS = """
     SELECT symbol, rank, metric_values
@@ -187,8 +200,13 @@ def _decode(record: asyncpg.Record, fields: tuple[str, ...]) -> dict:
     return row
 
 
-async def latest_run(db: asyncpg.Connection, preset: str, day: date) -> dict | None:
-    run = await db.fetchrow(_LATEST_RUN, preset, day)
+async def latest_run(
+    db: asyncpg.Connection,
+    preset: str,
+    day: date,
+    catalog: list[str],
+) -> dict | None:
+    run = await db.fetchrow(_LATEST_RUN, preset, day, catalog)
     if run is None:
         return None
     rows = await db.fetch(_RUN_ROWS, run["id"])

@@ -232,16 +232,20 @@ class Reader:
         return self.changed
 
     async def fetchrow(self, statement, *args):
-        assert args[-1] == DAY
+        metadata = {}
         if statement == store._LATEST_RUN:
+            assert args[1] == DAY
             publication = self.stored.get(args[0])
+            metadata = {"preset_scope": sorted(args[2]), "computed_at": CUTOFF}
         else:
             assert statement == store._LATEST_GRADE_RUN
+            assert args[0] == DAY
             publication = self.stored.get("grades")
         if publication is None:
             return None
         return {
             **{key: value for key, value in publication.items() if key != "rows"},
+            **metadata,
             "id": args[0] if statement == store._LATEST_RUN else "grades",
             "cutoff": datetime.fromisoformat(publication["cutoff"]),
             "session_date": DAY,
@@ -401,10 +405,9 @@ def test_refusal_matches_at_and_never_opens_writer(
         )
         == 2
     )
-    assert (
-        json.loads(capsys.readouterr().out)["unavailable_reason"]
-        == session.unavailable_reason
-    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["unavailable_reason"] == session.unavailable_reason
+    assert payload["runs"] == [{**expected["summary"], "top10": []}]
     with pytest.raises(ValueError):
         asyncio.run(store.persist(Writer(), session, result, computed_at=CUTOFF))
 
@@ -419,6 +422,13 @@ def test_compare_reads_latest_cutoff_and_reports_exact_text(
     assert all(compared[key]["match"] for key in PARITY_PRESETS)
     assert compared["cash_rich"]["reason"] == "no_stored_run"
     assert CUTOFF in reader.cutoffs
+    assert (
+        cli.main(
+            ["run", "--preset", "low_per_high_roe", "--date", str(DAY), "--compare"]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["runs"]["low_per_high_roe"]["match"]
     assert cli.main(["grades", "--date", str(DAY), "--compare"]) == 0
     assert json.loads(capsys.readouterr().out)["matched"] == 9
 

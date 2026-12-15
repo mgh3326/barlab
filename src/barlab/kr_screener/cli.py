@@ -28,19 +28,25 @@ async def _compare(reader, day, now, override, presets, *, grades):
             **diff,
         }
 
+    catalog = list(PRESETS)
     stored = {
-        preset.id: await store.latest_run(reader, preset.id, day) for preset in presets
+        preset.id: await store.latest_run(reader, preset.id, day, catalog)
+        for preset in presets
     }
-    by_cutoff: dict[datetime, list[Preset]] = defaultdict(list)
+    batches: dict[tuple[datetime, tuple[str, ...]], list[Preset]] = defaultdict(list)
+    selected = tuple(sorted(preset.id for preset in presets))
     for preset in presets:
         latest = stored[preset.id]
         cutoff = session_cutoff(day, now, override or (latest and latest["cutoff"]))
-        by_cutoff[cutoff].append(preset)
+        scope = tuple(latest["preset_scope"]) if latest else selected
+        batches[cutoff, scope].append(preset)
 
     diffs = {}
-    for cutoff, group in by_cutoff.items():
-        # A batch publication carries the combined basis of its preset set.
-        inputs = await load_inputs(reader, day, cutoff, presets)
+    for (cutoff, scope), group in batches.items():
+        # Preserve the combined source basis of the selected stored batch.
+        inputs = await load_inputs(
+            reader, day, cutoff, tuple(PRESETS[key] for key in scope)
+        )
         for preset in group:
             result = evaluate(
                 preset, inputs.universe, unavailable_reason=inputs.unavailable_reason
@@ -89,12 +95,12 @@ async def _run(args: argparse.Namespace) -> int:
         "input_basis": inputs.basis,
         "unavailable_reason": inputs.unavailable_reason,
     }
-    if inputs.unavailable_reason:
-        print(store.dumps(summary))
-        return 2
-
     computed_at = datetime.now(UTC)
-    writer = await connect_writer() if args.commit else None
+    writer = (
+        await connect_writer()
+        if args.commit and not inputs.unavailable_reason
+        else None
+    )
     try:
         if grades:
             summary.update(store.grade_payload(inputs))
@@ -105,10 +111,18 @@ async def _run(args: argparse.Namespace) -> int:
         else:
             summary["runs"] = []
             for preset in presets:
-                evaluation = evaluate(preset, inputs.universe)
+                evaluation = evaluate(
+                    preset,
+                    inputs.universe,
+                    unavailable_reason=inputs.unavailable_reason,
+                )
                 run = evaluation.summary()
                 run["top10"] = [
-                    {"symbol": row.symbol, "rank": row.rank, "metric_values": row.values}
+                    {
+                        "symbol": row.symbol,
+                        "rank": row.rank,
+                        "metric_values": row.values,
+                    }
                     for row in evaluation.ranked[:10]
                 ]
                 if writer is not None:
@@ -122,7 +136,7 @@ async def _run(args: argparse.Namespace) -> int:
         if writer is not None:
             await writer.close()
     print(store.dumps(summary))
-    return 0
+    return 2 if inputs.unavailable_reason else 0
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
+from math import fma, isfinite
 from statistics import median
 
 import pandas as pd
@@ -44,6 +46,28 @@ WINDOWS = {
 PRICE_FIELDS = ("open", "high", "low", "close", "volume", "value")
 
 
+def _wilder(seed: float, values: Sequence[float]) -> float | None:
+    # Match the fused multiply-add used by AT's pandas EWM kernel on every host.
+    alpha = 1 / 14
+    decay = 1 - alpha
+    weight = 1.0
+    average = seed if isfinite(seed) else None
+    count = int(average is not None)
+    for value in values:
+        valid = isfinite(value)
+        count += valid
+        if average is None:
+            if valid:
+                average = value
+        else:
+            weight *= decay
+            if valid:
+                if average != value:
+                    average = fma(weight, average, alpha * value) / (weight + alpha)
+                weight = 1.0
+    return average if count >= 14 else None
+
+
 @dataclass
 class History:
     days: list[date]
@@ -77,13 +101,17 @@ class History:
             "atr14": None,
         }
         if right - start >= 15:
-            # Match AT's pandas EWM operations and their accumulation order.
-            # The per-symbol OHLCV preparation and other projections stay in
-            # the existing Polars path.
+            # Match AT's pandas EWM input operations, then use an explicit
+            # fused Wilder recurrence so results do not depend on the pandas
+            # wheel's compiler or host architecture.
             frame = pd.DataFrame(
                 {
-                    "close": [float(value) for value in self.prices["close"][start:right]],
-                    "high": [float(value) for value in self.prices["high"][start:right]],
+                    "close": [
+                        float(value) for value in self.prices["close"][start:right]
+                    ],
+                    "high": [
+                        float(value) for value in self.prices["high"][start:right]
+                    ],
                     "low": [float(value) for value in self.prices["low"][start:right]],
                 },
                 dtype=float,
@@ -91,13 +119,9 @@ class History:
             delta = frame["close"].diff()
             gain = delta.where(delta > 0, 0.0)
             loss = (-delta).where(delta < 0, 0.0)
-            average_gain = gain.ewm(
-                alpha=1 / 14, min_periods=14, adjust=False
-            ).mean().iloc[-1]
-            average_loss = loss.ewm(
-                alpha=1 / 14, min_periods=14, adjust=False
-            ).mean().iloc[-1]
-            if pd.notna(average_gain) and pd.notna(average_loss) and average_loss != 0:
+            average_gain = _wilder(0.0, gain.to_list()[1:])
+            average_loss = _wilder(0.0, loss.to_list()[1:])
+            if average_gain is not None and average_loss:
                 result["rsi14"] = 100 - (100 / (1 + average_gain / average_loss))
 
             previous_close = frame["close"].shift(1)
@@ -109,10 +133,9 @@ class History:
                 ],
                 axis=1,
             ).max(axis=1)
-            atr = true_range.ewm(
-                alpha=1 / 14, min_periods=14, adjust=False
-            ).mean().iloc[-1]
-            if pd.notna(atr):
+            ranges = true_range.to_list()
+            atr = _wilder(ranges[0], ranges[1:])
+            if atr is not None:
                 result["atr14"] = float(atr)
         return result
 

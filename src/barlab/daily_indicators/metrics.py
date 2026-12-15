@@ -11,6 +11,7 @@ from hashlib import sha256
 from math import fma, isfinite
 from statistics import median
 
+import pandas as pd
 import polars as pl
 
 from barlab.signals import rules
@@ -46,8 +47,7 @@ PRICE_FIELDS = ("open", "high", "low", "close", "volume", "value")
 
 
 def _wilder(seed: float, values: Sequence[float]) -> float | None:
-    # AT's ARM64 pandas kernel fuses the weighted multiply-add. Match that
-    # rounding explicitly so the stored Decimal text is portable.
+    # Match the fused multiply-add used by AT's pandas EWM kernel on every host.
     alpha = 1 / 14
     decay = 1 - alpha
     weight = 1.0
@@ -78,29 +78,12 @@ class History:
     def __post_init__(self) -> None:
         # Compute changes and true ranges once across the ordered safe rows.
         # Each window below supplies its own first-row seed.
-        close, high, low = (pl.col(name) for name in ("close", "high", "low"))
         floats = pl.DataFrame(
             {
                 name: [float(v) for v in self.prices[name]]
                 for name in ("high", "low", "close")
             },
             schema={"high": pl.Float64, "low": pl.Float64, "close": pl.Float64},
-        )
-        delta = close.diff().fill_nan(None)
-        ranges = floats.select(
-            pl.when(delta > 0).then(delta).otherwise(0.0).alias("gain"),
-            pl.when(delta < 0).then(-delta).otherwise(0.0).alias("loss"),
-            (high - low).alias("seed"),
-            pl.max_horizontal(
-                (high - low).fill_nan(None),
-                (high - close.shift()).abs().fill_nan(None),
-                (low - close.shift()).abs().fill_nan(None),
-            )
-            .fill_null(float("nan"))
-            .alias("range"),
-        )
-        self.gain, self.loss, self.seed, self.true_range = (
-            ranges.get_column(name).to_list() for name in ranges.columns
         )
         self.close_bytes = floats.select("close").to_numpy().astype(">f8").tobytes()
         self.atr_bytes = floats.to_numpy().astype(">f8").tobytes()
@@ -118,13 +101,42 @@ class History:
             "atr14": None,
         }
         if right - start >= 15:
-            gain = _wilder(0.0, self.gain[start + 1 : right])
-            loss = _wilder(0.0, self.loss[start + 1 : right])
-            if gain is not None and loss:
-                result["rsi14"] = 100 - (100 / (1 + gain / loss))
-            result["atr14"] = _wilder(
-                self.seed[start], self.true_range[start + 1 : right]
+            # Match AT's pandas EWM input operations, then use an explicit
+            # fused Wilder recurrence so results do not depend on the pandas
+            # wheel's compiler or host architecture.
+            frame = pd.DataFrame(
+                {
+                    "close": [
+                        float(value) for value in self.prices["close"][start:right]
+                    ],
+                    "high": [
+                        float(value) for value in self.prices["high"][start:right]
+                    ],
+                    "low": [float(value) for value in self.prices["low"][start:right]],
+                },
+                dtype=float,
             )
+            delta = frame["close"].diff()
+            gain = delta.where(delta > 0, 0.0)
+            loss = (-delta).where(delta < 0, 0.0)
+            average_gain = _wilder(0.0, gain.to_list()[1:])
+            average_loss = _wilder(0.0, loss.to_list()[1:])
+            if average_gain is not None and average_loss:
+                result["rsi14"] = 100 - (100 / (1 + average_gain / average_loss))
+
+            previous_close = frame["close"].shift(1)
+            true_range = pd.concat(
+                [
+                    frame["high"] - frame["low"],
+                    (frame["high"] - previous_close).abs(),
+                    (frame["low"] - previous_close).abs(),
+                ],
+                axis=1,
+            ).max(axis=1)
+            ranges = true_range.to_list()
+            atr = _wilder(ranges[0], ranges[1:])
+            if atr is not None:
+                result["atr14"] = float(atr)
         return result
 
     def project(

@@ -230,3 +230,9 @@ def test_outcomes_distinguish_stop_variants_and_allow_incomplete_followup():
     assert row["bars_to_target"] == 1
     assert row["forward_return_20"] is None
     assert row["forward_return_20_reason"] == "only_1_bars_after_breakout"
+
+
+@pytest.mark.parametrize("slope", [1, -1])
+def test_parallel_sloped_boundaries_are_not_wedges(slope):
+    bars = _bars(slope, slope, trend=slope)
+    assert consolidation.detect_patterns(bars).is_empty()

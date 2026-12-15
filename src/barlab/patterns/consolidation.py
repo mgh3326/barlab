@@ -153,14 +153,16 @@ def _geometry(
     if upper is None or lower is None:
         return None
     classification = _KINDS.get((_sign(upper.slope), _sign(lower.slope)))
-    if classification is None or upper.slope > lower.slope:
+    if classification is None:
+        return None
+    kind, bias = classification
+    if kind != "rectangle" and upper.slope >= lower.slope:
         return None
     start = swings[0].index
     if upper.at(index) <= lower.at(index) or any(
         not lower.at(i) <= closes[i] <= upper.at(i) for i in range(start, index)
     ):
         return None
-    kind, bias = classification
     has_prior_trend = True
     if kind.endswith("_wedge"):
         has_prior_trend = (

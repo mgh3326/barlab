@@ -328,7 +328,7 @@ def _consolidation_row(bars, symbol, sign):
 def test_signal_transitions_use_actual_boundary_and_entry_bar(sign) -> None:
     bars = _signal_bars("ABC", sign, 1.8)
     row = _consolidation_row(bars, "ABC", sign)
-    flags = {("ABC", bars["time"][252].date()): {"vol", "rs"}}
+    flags = {bars["time"][252].date(): {"ABC": {"vol", "rs"}}}
     detections = [{"module": "consolidation", "row": row}]
     events, stats = record._plan_signals(
         bars.head(258),
@@ -504,6 +504,9 @@ def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
     ).with_columns(pl.col("close").alias("open"))
     session = bars["time"][252].date() + timedelta(days=1)
 
+    assert session.weekday() == 4
+    signal_run_committed = False
+
     class Reader:
         async def fetch(self, query, *args):
             if query == record._SELECT_CAPTURED_SIGNALS:
@@ -511,6 +514,8 @@ def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
             assert query == record._SELECT_KR_SIGNALS
             assert session in args[0]
             assert args[1] == "v1"
+            if not signal_run_committed:
+                return []
             return [
                 {
                     "symbol": "ABC",
@@ -548,7 +553,19 @@ def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
     monkeypatch.setattr(record, "pi_read_transaction", reader)
     monkeypatch.setattr(asyncpg, "connect", connect)
     monkeypatch.setenv(record.AT_PI_WRITE_DSN, "synthetic")
-    assert record.main(["--market", "kr", "--timeframe", "1d", "--commit"]) == 0
+    args = ["--market", "kr", "--timeframe", "1d", "--commit"]
+    assert record.main(args) == 0
+    assert not any(
+        sql == record._INSERT_EVENT
+        and params[5] == "rectangle"
+        and params[7].startswith("broke_")
+        for sql, params in writer.calls
+    )
+    writer.calls.clear()
+    capsys.readouterr()
+
+    signal_run_committed = True
+    assert record.main(args) == 0
 
     written = [(sql, args) for sql, args in writer.calls if sql == record._INSERT_EVENT]
     rectangle = [args for _, args in written if args[5] == "rectangle"]
@@ -566,3 +583,95 @@ def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
         "failed",
     }
     assert json.loads(capsys.readouterr().out)["events_inserted"] == len(written)
+
+
+@pytest.mark.parametrize("fresh_detection", [False, True])
+def test_captured_breakout_drives_followups_after_detector_changes(fresh_detection):
+    bars = _signal_bars("ABC", 1, 1.8)
+    row = _consolidation_row(bars, "ABC", 1)
+
+    def plan(frame, rows, captured):
+        return record._plan_signals(
+            frame,
+            [{"module": "consolidation", "row": r} for r in rows],
+            [],
+            market="kr",
+            timeframe="1d",
+            flags={row["breakout_date"].date(): {}},
+            captured=captured,
+        )[0]
+
+    captured = plan(bars.head(253), [row], [])
+    assert [event["state"] for event in captured] == ["broke_up"]
+    revised = row | {
+        "breakout_date": bars["time"][253],
+        "breakout_close": bars["close"][253],
+        "upper_at_decision": 101.5,
+        "target": 150.0,
+        "line_stop": 80.0,
+        "swing_stop": 85.0,
+    }
+    followups = plan(bars.head(258), [revised] if fresh_detection else [], captured)
+    assert [event["state"] for event in followups] == ["retest", "failed"]
+    assert all(event["breakout_at"] == row["breakout_date"] for event in followups)
+    assert all(event["breakout_level"] == 100.0 for event in followups)
+    assert record._signal_time(followups[0]) == bars["time"][254]
+    assert followups[0]["target"] == row["target"]
+    assert followups[0]["stop_tight"] == row["swing_stop"]
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_gap_through_opposite_boundary_ends_breakout_episode(sign):
+    bars = _signal_bars("ABC", sign, 1.8).head(257)
+    gap = 100 - sign * 15
+    bars = bars.with_columns(
+        pl.when(pl.int_range(pl.len()) == 253)
+        .then(value)
+        .otherwise(pl.col(column))
+        .alias(column)
+        for column, value in [
+            ("open", gap),
+            ("close", gap),
+            ("high", gap + 1),
+            ("low", gap - 1),
+        ]
+    )
+    row = _consolidation_row(bars, "ABC", sign)
+    events, _ = record._plan_signals(
+        bars,
+        [{"module": "consolidation", "row": row}],
+        [],
+        market="kr",
+        timeframe="1d",
+        flags={row["breakout_date"].date(): {}},
+        captured=[],
+    )
+    assert [event["state"] for event in events] == [
+        "broke_up" if sign > 0 else "broke_down"
+    ]
+
+
+def test_squeeze_rejects_proximity_only_to_boundary_opposite_its_bias():
+    bars = _bars()
+    row = {
+        "symbol": "ABC",
+        "kind": "ascending_triangle",
+        "state": "forming",
+        "bias": "bullish",
+        "start_date": bars["time"][0],
+        "decision_date": bars["time"][-1],
+        "height": 50.0,
+        "upper_at_decision": 110.0,
+        "lower_at_decision": 99.0,
+    }
+    event = record._event("consolidation", row, bars, market="kr", timeframe="1d")
+    events, _ = record._plan_signals(
+        bars,
+        [{"module": "consolidation", "row": row}],
+        [event],
+        market="kr",
+        timeframe="1d",
+        flags={},
+        captured=[],
+    )
+    assert [event["state"] for event in events] == ["forming"]

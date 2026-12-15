@@ -27,3 +27,24 @@ async def pi_read_transaction() -> AsyncIterator[asyncpg.Connection]:
         raise RuntimeError("pi read transaction failed") from None
     finally:
         await connection.close()
+
+
+AT_PI_WRITE_DSN = "AT_PI_WRITE_DSN"
+
+
+@asynccontextmanager
+async def pi_write_transaction() -> AsyncIterator[asyncpg.Connection]:
+    dsn = os.environ.get(AT_PI_WRITE_DSN)
+    if not dsn:
+        raise RuntimeError(f"{AT_PI_WRITE_DSN} is not set")
+    try:
+        connection = await asyncpg.connect(dsn)
+    except Exception:
+        raise ConnectionError("pi write database connection failed") from None
+    try:
+        async with connection.transaction():
+            yield connection
+    except asyncpg.PostgresError:
+        raise RuntimeError("pi write transaction failed") from None
+    finally:
+        await connection.close()

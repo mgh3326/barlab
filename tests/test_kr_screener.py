@@ -310,17 +310,13 @@ class ScreenerScaleBarsReader(Reader):
             return [
                 {
                     **row,
-                    "price": "73200"
-                    if row["symbol"] == "218410"
-                    else "109000",
+                    "price": "73200" if row["symbol"] == "218410" else "109000",
                 }
                 for row in rows
             ]
         if statement == inputs._BARS:
             assert "END)::text AS close" in statement
-            sessions = trading_sessions_in_range(
-                DAY - timedelta(days=450), DAY
-            )[-253:]
+            sessions = trading_sessions_in_range(DAY - timedelta(days=450), DAY)[-253:]
             scales = {
                 "218410": {
                     DAY: "73200",

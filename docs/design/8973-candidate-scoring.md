@@ -53,13 +53,17 @@
 
 | 단계 | 운영 회차와 소비자 | 전환 조건 및 실패 시 |
 |---|---|---|
-| 0. 준비 | 기존 AT schedule/follower가 `review.candidate_scoring_runs`에 쓰고 기존 plan/E1/draft·HTTP/MCP·retro가 그 회차를 읽는다. | 기존 producer를 중지하지 않는다. |
-| 1. 병행 | AT만 운영 회차와 attempts·stream을 쓴다. barlab `--compare`는 같은 snapshot에서 계산만 한다. 모든 소비자는 계속 AT 회차를 읽는다. | 위 일치·기간·부하 증거가 부족하면 이 단계에 머문다. |
+| 0. 소비자 안전장치와 준비 | 아래 배치 고정·검증을 AT에 먼저 배포하고, 각 지원 시장에서 실제 커밋된 scoring run과 그 run으로 만든 plan batch를 확보한다. 기존 AT schedule/follower가 계속 운영 회차를 쓴다. | 안전장치가 모든 draft/E1 호출 경로에 적용되지 않았거나 증명된 batch가 없는 시장은 병행·writer 전환을 시작하지 않는다. 기존 producer와 회차를 유지한다. |
+| 1. 병행 | AT만 운영 회차와 attempts·stream을 쓴다. barlab `--compare`는 같은 snapshot에서 계산만 한다. scoring 기반 plan/E1/draft는 0단계의 검증된 실제 회차만 참조한다. | 위 일치·기간·부하 증거가 부족하면 이 단계에 머문다. |
 | 2. 시장별 writer 이전 | AT와 barlab이 공통 **시장별** DB advisory lock과 영속된 시장별 소유자 전환 상태를 확인하도록 AT부터 배포한다. 상태 전환도 같은 lock 아래에서 하므로 AT 재시작이나 다음 정기 호출이 전환된 시장을 직접 쓰지 않는다. lock을 가진 같은 DB 연결에서 작성·commit하며 연결 상실 시 즉시 중지한다. 기존 시장 writer를 drain하고 소유자를 barlab으로 전환한다. 기존 AT 정기 CLI는 Dagu 변경 없이 barlab에 build를 요청하고 실제 commit된 ID와 기존 응답을 받을 때까지 기다린다. barlab은 동일 표·payload로 run과 `stored` attempt를 commit한 뒤에만 stream을 발행한다. 실패는 기존과 같이 별도 `failed` attempt로 남긴다. | lock 획득 실패·중복 writer·비교 불일치·쓰기/commit 실패면 해당 시장의 새 발행을 멈추고 같은 lock 아래 소유자를 AT로 복원한다. 기존 회차는 삭제하지 않는다. |
-| 3. plan → E1 → draft 확인 | commit된 실제 `run_id`만 plan에 넘긴다. 기존 `latest` 호출은 같은 운영 표의 실제 최신 회차를 고르며, follower는 이미 commit된 ID를 명시한다. KR은 `kr`/`kr_nxt`, US와 Upbit은 각 시장 mapping을 따른다. 새 run으로 생성한 plan의 `scoring_run_id`를 확인한 다음에만 기존 E1 및 draft 경로를 계속 사용한다. | plan 미생성/실패 시 새 run을 가진다고 E1·draft를 재지정하지 않는다. 기존 plan 및 참조 run을 보존하고 원인을 복구하거나 AT로 돌아간다. Binance USD-M과 US day plan은 기존대로 미지원이다. |
-| 4. 관측 후 은퇴 | 모든 시장에서 운영 run→plan→E1/draft 참조와 API·retro를 확인한 뒤 AT 내부 계산 경로 은퇴를 별도 작업으로 제안한다. 기존 정기 CLI의 barlab dispatch는 Dagu 변경 없이 유지한다. | rollback은 은퇴 전에는 barlab writer를 drain한 뒤 동일 lock으로 AT writer 재개. 은퇴 후 복구는 보존된 AT 버전으로 되돌린다. 6시간 이내 usable run이 없다면 기존 plan의 `latest` fallback/거부를 그대로 따른다. |
+| 3. plan → E1 → draft 확인 | commit된 실제 `run_id`로 plan을 만들고 시장별로 커밋된 `batch_id`도 받아 downstream에 고정한다. draft transaction과 E1 발행 경로에서 그 batch·plan·실제 scoring run의 연결을 검증한다. KR은 `kr`/`kr_nxt`, US와 Upbit은 각 시장 mapping을 따른다. | plan 미생성/실패 또는 검증 실패 시 해당 시장의 E1·draft 쓰기를 거부한다. 기존 plan·draft와 참조 run을 보존하고 원인을 복구하거나 AT로 돌아간다. Binance USD-M과 US day plan은 기존대로 미지원이다. |
+| 4. 관측 후 은퇴 | 모든 시장에서 운영 run→plan→E1/draft 참조와 API·retro를 확인한 뒤 AT 내부 계산 경로 은퇴를 별도 작업으로 제안한다. 기존 정기 CLI의 barlab dispatch는 Dagu 변경 없이 유지한다. | rollback은 은퇴 전에는 barlab writer를 drain한 뒤 동일 lock으로 AT writer 재개. 은퇴 후 복구는 보존된 AT 버전으로 되돌린다. 6시간 이내 `latest` run이 없어 fallback되면 scoring 기반 downstream 발행을 거부하고 마지막으로 검증된 batch와 draft를 보존한다. |
 
-현재 plan은 `latest`에서 6시간 조건을 적용하고 명시 ID도 실제 표에서 확인한다. E1은 scoring ID가 없으면 거부하고, draft의 `plan_absent` 철회도 scoring/holdings 증명을 요구한다. 따라서 비교 결과의 가상 ID를 어느 단계에서도 소비자에게 전달하지 않는다. 동일 cutoff 경합 시에도 운영 표에 **commit된** 회차만 선택하며, stream 장애는 기존처럼 DB의 회차를 무효화하지 않는다. [AT level_plans/scoring.py:45-62,370-395][plan-resolve] · [AT level_plans/readers.py:318-335][plan-read] · [AT follower.py:83-86,109-140][follower] · [AT level_plan_issuer.py:663-666][issuer] · [AT order_draft_generator.py:50-64,296-301,325-333][draft] · [AT build.py:89-112][build]
+현재의 별도 `at-level-plans` 실행은 scoring run 없이 batch를 저장할 수 있고, follower는 plan을 만든 뒤 `generate()`를 호출하지만 draft 생성기는 별도 transaction에서 가장 최신 batch를 다시 고른다. 그 사이 unscored batch가 새로 저장될 수 있다. 기존 `_batch_proof`는 `plan_absent` 철회만 제한하므로 unscored plan으로 새 draft를 만들거나 수정하는 것까지 막지 않는다. 또한 `latest` run은 6시간 조건에 실패하면 screener로 fallback할 수 있다. 따라서 plan 생성 직후 ID를 확인하는 것만으로는 보장되지 않는다. [AT at-level-plans.yaml:1-15][plan-schedule] · [AT follower.py:109-155][follower] · [AT level_plans/service.py:24-32,208-224][plan-current] · [AT order_draft_generator.py:424-435,487-493,541-577,622-638][draft-selection] · [AT level_plans/scoring.py:42-45,370-395][plan-resolve]
+
+**배치 고정·검증.** 0단계에서 AT의 scoring 기반 plan 호출은 run이 없거나 fallback이면 `require_scoring_run=True`로 실패시켜 unscored batch를 만들지 않는다. plan commit이 성공한 시장만 `stored_batches[market]`과 `from_scoring_run.runs[market]`의 실제 `run_id`를 draft 생성기로 넘긴다. `latest`는 이 결과에서 구체적인 ID로 해석하며 명시 ID를 요청한 경우 결과가 그 ID와 같아야 한다. draft 생성기는 자기 시장 lock을 잡은 **같은 transaction**에서 그 `batch_id`를 직접 읽고, batch의 `params.scoring_run_id`와 각 plan 행의 `scoring_run_id`가 해당 ID와 같으며 `review.candidate_scoring_runs`에 해당 ID와 mapping된 시장의 커밋된 run이 실제 존재하는지 확인한 뒤에만 저장·철회한다. 검증한 batch는 불변이므로 다른 producer가 이후 새 batch를 저장해도 선택이 바뀌지 않는다. 같은 시장에서 이미 처리한 더 최신 batch보다 오래된 요청은 거부한다. [AT build_level_plans.py:232-242,296-316][plan-report] · [AT level-plan migration:87-107][plan-immutable]
+
+독립 CLI 등 batch ID가 없는 다른 draft 호출은 자기 transaction에서 실제로 선택한 최신 batch에 같은 검증을 적용한다. 가장 최신 batch가 별도 schedule의 unscored batch이거나 run이 없고, 시장이 다르거나 plan·batch ID가 불일치하면 **모든 draft 생성·수정·철회**를 거부한다. 이전 draft를 변경하지 않고 실패를 기록한다. E1도 발행 transaction에서 선택한 plan과 batch의 scoring ID가 일치하고 mapping된 시장의 커밋된 run을 가리키는지 확인한다. 검증되지 않은 기존 plan/draft는 기록을 지우지 않되 scoring 기반 downstream 발행에 쓰지 않는다. 이 가드는 기존 `valid_until`, holdings 증명과 E1의 다른 거부 조건을 완화하지 않는다. 동일 cutoff 경합에도 실제 커밋된 run만 쓰며, stream 장애가 DB 회차를 무효화하지 않는 기존 동작은 유지한다. [AT level_plan_issuer.py:663-666][issuer] · [AT order_draft_generator.py:50-64,296-301,325-333][draft] · [AT build.py:89-112][build]
 
 - **기각: 비교 회차를 운영 표에 섞기** — `latest`·보드·retro가 shadow를 실제 회차로 볼 수 있다. [AT runs.py:836-854][runs-read]
 - **기각: 같은 cutoff만 맞춰 서로 다른 시각의 DB를 재조회** — 늦은 commit·개정·보유 변경으로 실제 입력이 같다는 보장이 없다. **기각: 계획·E1·초안을 먼저 전환** — 존재하지 않는 shadow ID를 참조할 수 있다.
@@ -81,17 +85,18 @@ adapter의 비가격·계좌/plan 입력은 AT의 기존 권한으로 읽으며 
 
 | ID | 저장소 · 한 PR의 결과 | grade · tier | 선행 차단 |
 |---|---|---|---|
-| P1 | AT: cache/journal DDL, 개정 기록, 필요한 공개 봉 SELECT 및 권한 검사 | A+ · T2 | hk 8969의 실데이터 비교, 앞선 이전 단계 완료 |
+| P0 | AT: scoring 기반 plan 실패 시 fallback 거부, 커밋 batch ID 전달, 모든 draft 진입점과 E1의 실제 batch·run 연결 검증 | S · T2 | 없음; §4의 0단계 배포·검증을 병행 시작 전에 완료 |
+| P1 | AT: cache/journal DDL, 개정 기록, 필요한 공개 봉 SELECT 및 권한 검사 | A+ · T2 | P0, hk 8969의 실데이터 비교, 앞선 이전 단계 완료 |
 | P2 | AT: 공통 시장별 writer lock·소유자 상태와 정기 CLI dispatch, snapshot export/import 대응, 비공개 입력·add-on adapter와 기존 AT 회차 보존 | S · T2 | P1 |
 | P3 | barlab: 동일 snapshot `--compare` plumbing, 비교 결과·차이/미매칭 집계; 운영 쓰기 없음 | A+ · T2 | P2 |
 | P4 | barlab: P1 cache reader/Polars 확정 일봉 요인·KR 임시 close 합성 및 PIT 재생 | S · T2 | P1, P3 |
 | P5 | barlab: 저장 분봉 요인·증분 상태·의미 있는 변경과 타이머 감지; 운영 발행은 꺼 둠 | S · T2 | P3, P4 |
 | P6 | barlab: 기존 정책의 전체 횡단면 순위와 AT add-on adapter 결합, 전 보드 payload 비교 | S · T2 | P2, P3, P4, P5 |
 | P7 | AT: 운영 run/attempt에 대한 표별 writer grant, 삽입 전용·권한 부정 검사 | A+ · T2 | P1, P6 |
-| P8 | barlab: 단일 writer, attempt·commit 후 stream, 명시 run ID로 AT plan 호출 및 시장별 rollback 경로 | S · T2 | P2, P6, P7 및 §4 병행 종료 조건 |
+| P8 | barlab: 단일 writer, attempt·commit 후 stream, 명시 run ID와 검증된 batch ID로 AT 소비자 연결 및 시장별 rollback 경로 | S · T2 | P0, P2, P6, P7 및 §4 병행 종료 조건 |
 | P9 | AT: 전환 증거 확인 후 내부 계산 경로 은퇴, 기존 정기 CLI dispatch 유지 | A · T2 | P8의 모든 시장 운영 확인 |
 
-P1–P3이 저장·권한·같은 입력 비교를 먼저 세우고 P4–P6이 규칙을 옮긴다. 각 구현 PR은 해당 동작의 좁은 테스트를 실행하고, DB/권한 통합 검사는 CI에서 수행한다. 이 설계 PR은 구현·마이그레이션·Dagu를 변경하지 않는다.
+P0–P3이 소비자 보호·저장·권한·같은 입력 비교를 먼저 세우고 P4–P6이 규칙을 옮긴다. P0의 CI는 plan commit 직후 다른 unscored batch가 저장되는 경합과 `latest`의 6시간 초과 fallback에서, 유효한 고정 batch만 참조되고 무효 입력은 draft 생성·수정·철회 및 E1 발행을 하지 않는지 확인한다. ID가 없는 독립 draft CLI와 시장별 부분 실패도 확인한다. 각 구현 PR은 해당 동작의 좁은 테스트를 실행하고, DB/권한 통합 검사는 CI에서 수행한다. 이 설계 PR은 구현·마이그레이션·Dagu를 변경하지 않는다.
 
 - **기각: 하나의 대형 이전 PR** — 데이터 plumbing, 정책 동등성과 소비자 전환의 실패 위치를 구분하기 어렵다.
 - **기각: 비교기보다 규칙·운영 writer를 먼저 배포** — 병행 비교의 독립된 기준이 없다.
@@ -129,8 +134,12 @@ P1–P3이 저장·권한·같은 입력 비교를 먼저 세우고 P4–P6이 �
 [payload]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/app/services/candidate_scoring/runs.py#L65-L772
 [http]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/docs/agent-contracts/market-data-and-screener-contracts.md#L2977-L3007
 [status]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/app/services/candidate_scoring/attempts.py#L164-L203
-[plan-resolve]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/app/services/level_plans/scoring.py#L45-L395
-[plan-read]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/app/services/level_plans/readers.py#L318-L335
+[plan-resolve]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/app/services/level_plans/scoring.py#L42-L395
+[plan-schedule]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/deploy/dagu/at-level-plans/at-level-plans.yaml#L1-L15
+[plan-current]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/app/services/level_plans/service.py#L24-L224
+[draft-selection]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/app/services/order_draft_generator.py#L424-L638
+[plan-report]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/scripts/build_level_plans.py#L232-L316
+[plan-immutable]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/alembic/versions/20261130_hk7464_level_plans.py#L87-L107
 [issuer]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/app/services/execution_intent_gateway/level_plan_issuer.py#L663-L666
 [draft]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/app/services/order_draft_generator.py#L50-L333
 [runs-read]: https://github.com/mgh3326/auto_trader/blob/afae3b15197f139341ccdd1390142252e4b7f268/app/services/candidate_scoring/runs.py#L836-L854

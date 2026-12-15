@@ -300,6 +300,36 @@ class Reader:
         return rows
 
 
+class MixedScaleBarsReader(Reader):
+    async def fetch(self, statement, *args):
+        rows = await super().fetch(statement, *args)
+        if statement == inputs._BARS:
+            scales = {
+                "000001": {
+                    DAY: Decimal("73200.0"),
+                    PREVIOUS: Decimal("70700"),
+                    date(2026, 12, 10): Decimal("67600.0"),
+                },
+                "000002": {
+                    DAY: Decimal("122.0000000"),
+                    PREVIOUS: Decimal("100.00"),
+                },
+            }
+            return [
+                (
+                    (
+                        *row[:5],
+                        scales[row[0]].get(row[1].date(), row[5]),
+                        *row[6:],
+                    )
+                    if row[0] in scales
+                    else row
+                )
+                for row in rows
+            ]
+        return rows
+
+
 class Writer:
     def __init__(self, *, reject_children=False, reject_preset=None):
         self.transactions = []
@@ -409,6 +439,18 @@ def test_one_day_return_uses_reference_decimal_scale():
     actual = technical_metrics(trail, {"ret_1d"})["ret_1d"]
 
     assert str(actual) == "22.00"
+
+
+def test_input_loader_preserves_mixed_close_scales():
+    preset = PRESETS["momentum_large_cap"]
+    session = asyncio.run(
+        inputs.load_inputs(MixedScaleBarsReader(), DAY, CUTOFF, (preset,))
+    )
+
+    assert str(session.universe["000001"]["ret_1d"]) == str(
+        (Decimal("73200.0") / Decimal("70700") - 1) * 100
+    )
+    assert str(session.universe["000002"]["ret_1d"]) == "22.00000"
 
 
 def test_grade_publication_parity(golden):

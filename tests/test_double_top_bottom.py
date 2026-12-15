@@ -100,6 +100,23 @@ def _bars(
     )
 
 
+def _custom_bars(lows, *, highs=None):
+    highs = [low + 1 for low in lows] if highs is None else highs
+    values = [(low + 0.5, high, low, low + 0.5) for low, high in zip(lows, highs)]
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    return pl.DataFrame(
+        [
+            ("X", start + timedelta(days=i), opening, high, low, close, 1, 1000)
+            for i, (opening, high, low, close) in enumerate(values)
+        ],
+        schema=["symbol", "time", "open", "high", "low", "close", "volume", "value"],
+        orient="row",
+    )
+
+
+_DECLINE = [150 - 1.6 * n for n in range(24)]
+
+
 @pytest.mark.parametrize("top", [False, True])
 @pytest.mark.parametrize(
     ("left", "right"),
@@ -397,14 +414,15 @@ def test_cli_calibrates_once_per_completed_pair(monkeypatch, tmp_path, capsys):
     ]
     assert patterns["right_near_count"].to_list() == [3, 3, 5, 5, 3, 3]
     assert patterns["right_near_share"].to_list() == pytest.approx(
-        [3 / 17, 3 / 17, 5 / 13, 5 / 13, 3 / 17, 3 / 17]
+        [1 / 3, 1 / 3, 5 / 9, 5 / 9, 1 / 3, 1 / 3]
     )
     summary = pl.read_csv(StringIO(capsys.readouterr().out))
     assert summary["market"].unique().item() == "upbit"
     assert summary["timeframe"].unique().item() == "4h"
-    assert summary["adam_share_cut"].to_list() == pytest.approx([3 / 17] * 10)
+    assert summary["rejected_too_small"].to_list() == [0] * 10
+    assert summary["adam_share_cut"].to_list() == pytest.approx([1 / 3] * 10)
     assert summary["eve_share_cut"].to_list() == pytest.approx(
-        [(2 * 3 / 17 + 5 / 13) / 3] * 10
+        [(2 * 1 / 3 + 5 / 9) / 3] * 10
     )
 
 
@@ -452,3 +470,154 @@ def test_middle_tercile_keeps_swing_ambiguous():
         "ambiguous",
         "ambiguous",
     ]
+
+
+def test_micro_w_is_rejected_too_small_and_not_summarized(
+    monkeypatch, tmp_path, capsys
+):
+    from io import StringIO
+
+    from barlab.patterns import double_top_bottom
+
+    bars = _custom_bars(_DECLINE + [100, 101, 100, 102, 104, 106, 108, 110, 112])
+    assert detect_patterns(bars).is_empty()
+    rejected = detect_patterns(bars, include_rejected=True)
+    assert rejected["state"].to_list() == ["rejected_too_small"]
+    run = detect_patterns_detailed(bars)
+    assert run.rejected_too_small == 1
+    summary = summarize_patterns(run, market="kr", timeframe="1d")
+    assert summary["completed_patterns"].sum() == 0
+    assert summary["rejected_too_small"].to_list() == [1] * 10
+
+    async def load(market, timeframe, since):
+        assert (market, timeframe, since) == ("kr", "1d", None)
+        return bars
+
+    monkeypatch.setattr(double_top_bottom, "load_bars", load)
+    output = tmp_path / "patterns.csv"
+    assert (
+        double_top_bottom.main(
+            [
+                "--market",
+                "kr",
+                "--timeframe",
+                "1d",
+                "--out",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    printed = pl.read_csv(StringIO(capsys.readouterr().out))
+    assert printed["completed_patterns"].sum() == 0
+    assert printed["rejected_too_small"].to_list() == [1] * 10
+
+
+def test_low_must_be_pivot_within_five_bars():
+    lows = _DECLINE + [
+        101,
+        99,
+        102,
+        103,
+        100,
+        102,
+        104,
+        106,
+        108,
+        110,
+        109,
+        108,
+        107,
+        106,
+        105,
+        104,
+        103,
+        101,
+        100,
+        101,
+        103,
+        105,
+        107,
+        109,
+    ]
+    highs = [low + 1 for low in lows]
+    highs[26] = 120
+    bars = _custom_bars(lows, highs=highs)
+    rejected = detect_patterns(bars, include_rejected=True)
+    assert rejected["state"].to_list() == ["rejected_too_small"]
+    accepted = detect_patterns(bars, include_rejected=True, pivot_order=2)
+    assert accepted["state"].to_list() == ["forming"]
+
+
+def test_lows_must_be_at_least_ten_bars_apart():
+    lows = _DECLINE + [
+        100,
+        101,
+        102,
+        103,
+        104,
+        106,
+        104,
+        103,
+        102,
+        101,
+        100,
+        101,
+        103,
+        105,
+    ]
+    bars = _custom_bars(lows)
+    assert detect_patterns(bars)["state"].to_list() == ["forming"]
+    rejected = detect_patterns(bars, include_rejected=True, min_low_separation=11)
+    assert rejected["state"].to_list() == ["rejected_too_small"]
+
+
+def test_height_must_reach_two_atr_at_the_right_low():
+    lows = _DECLINE + [
+        100,
+        101,
+        102,
+        103,
+        104,
+        106,
+        104,
+        103,
+        102,
+        101,
+        100,
+        101,
+        103,
+        105,
+    ]
+    assert detect_patterns(_custom_bars(lows))["state"].to_list() == ["forming"]
+    highs = [low + 1 for low in lows]
+    highs[22] = 140
+    highs[23] = 140
+    bars = _custom_bars(lows, highs=highs)
+    rejected = detect_patterns(bars, include_rejected=True)
+    assert rejected["state"].to_list() == ["rejected_too_small"]
+    accepted = detect_patterns(bars, include_rejected=True, min_height_atr=0.5)
+    assert accepted["state"].to_list() == ["forming"]
+
+
+def test_wide_sharp_v_and_rounded_u_land_in_different_terciles():
+    bars = pl.concat(
+        [
+            _bars("adam", "adam"),
+            _bars("eve", "eve").with_columns(pl.lit("Y").alias("symbol")),
+        ]
+    )
+    run = detect_patterns_detailed(bars)
+    assert run.rejected_too_small == 0
+    assert run.adam_share_cut is not None
+    assert run.eve_share_cut is not None
+    assert run.adam_share_cut < run.eve_share_cut
+    completed = run.patterns.filter(pl.col("state") == "completed")
+    sharp = completed.filter(pl.col("symbol") == "X").row(0, named=True)
+    rounded = completed.filter(pl.col("symbol") == "Y").row(0, named=True)
+    assert (sharp["right_date"] - sharp["left_date"]).days >= 10
+    assert (rounded["right_date"] - rounded["left_date"]).days >= 10
+    assert sharp["left_shape"] == sharp["right_shape"] == "adam"
+    assert rounded["left_shape"] == rounded["right_shape"] == "eve"
+    assert sharp["left_near_share"] <= run.adam_share_cut
+    assert rounded["left_near_share"] >= run.eve_share_cut

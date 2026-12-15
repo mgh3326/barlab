@@ -34,6 +34,10 @@ from .diamond import _PRIOR_BARS, _PRIOR_MOVE, _WINDOW
 
 _RIM_TOLERANCE = 0.05
 _RETEST_WINDOW = 10
+_DEFAULT_PIVOT_ORDER = 5
+_DEFAULT_MIN_LOW_SEPARATION = 10
+_DEFAULT_ATR_PERIOD = 14
+_DEFAULT_MIN_HEIGHT_ATR = 2.0
 _COMBINATIONS = ("adam_adam", "adam_eve", "eve_adam", "eve_eve", "ambiguous")
 _DATE = pl.Datetime("us", "UTC")
 PATTERN_SCHEMA = {
@@ -87,6 +91,7 @@ SUMMARY_SCHEMA = {
     "expectancy_r": pl.Float64,
     "r_samples": pl.Int64,
     "excluded_tiny_risk": pl.Int64,
+    "rejected_too_small": pl.Int64,
     "adam_share_cut": pl.Float64,
     "eve_share_cut": pl.Float64,
     "pullback_rate": pl.Float64,
@@ -97,6 +102,7 @@ SUMMARY_SCHEMA = {
 class DoubleReversalRun(DetectionRun):
     adam_share_cut: float | None
     eve_share_cut: float | None
+    rejected_too_small: int = 0
 
 
 @dataclass(frozen=True)
@@ -109,17 +115,50 @@ class _Pair:
 
 
 def _swing_measure(
-    lows: list[float], pivot: int, start: int, end: int, height: float
+    lows: list[float], pivot: int, other: int, height: float
 ) -> tuple[int, float]:
+    half_width = max(3, abs(other - pivot) // 4)
+    start = max(0, pivot - half_width)
+    end = min(len(lows), pivot + half_width + 1)
     near = sum(price - lows[pivot] <= 0.25 * height for price in lows[start:end])
     return near, near / (end - start)
 
 
+def _is_pivot_low(lows: list[float], pivot: int, order: int, end: int) -> bool:
+    start = max(0, pivot - order)
+    stop = min(end, pivot + order + 1)
+    floor = lows[pivot]
+    return all(floor <= lows[index] for index in range(start, stop))
+
+
+def _true_ranges(
+    highs: list[float], lows: list[float], closes: list[float]
+) -> list[float]:
+    ranges = [highs[0] - lows[0]]
+    for index in range(1, len(highs)):
+        previous_close = closes[index - 1]
+        ranges.append(
+            max(
+                highs[index] - lows[index],
+                abs(highs[index] - previous_close),
+                abs(lows[index] - previous_close),
+            )
+        )
+    return ranges
+
+
+def _atr_at(ranges: list[float], index: int, period: int) -> float | None:
+    start = index - period + 1
+    if start < 0:
+        return None
+    return sum(ranges[start : index + 1]) / period
+
+
 def _fixed_shape(count: int, share: float) -> str:
     """Preserve the single-pattern classification when no calibration is available."""
-    if count <= 3 and share <= 0.20:
+    if share <= 1 / 3:
         return "adam"
-    if count >= 6 and share >= 0.35:
+    if share >= 2 / 3:
         return "eve"
     return "ambiguous"
 
@@ -183,6 +222,10 @@ def _scan(
     floor: float,
     include_rejected: bool,
     round_trip_cost: float,
+    pivot_order: int,
+    min_low_separation: int,
+    atr_period: int,
+    min_height_atr: float,
 ) -> Iterator[dict[str, object]]:
     """Scan in signed prices, so a top is a reflected bottom."""
     times, values = (bars[column].to_list() for column in ("time", "value"))
@@ -191,6 +234,7 @@ def _scan(
         [sign * price for price in bars[column]]
         for column in (favorable, adverse, "close")
     )
+    ranges = _true_ranges(highs, lows, closes)
     originals = bars["close"].to_list()
     opens = [sign * price for price in bars["open"]]
     active = None
@@ -203,22 +247,22 @@ def _scan(
     ) -> Iterator[dict[str, object]]:
         neck = highs[pair.neckline]
         height = neck - min(lows[pair.left], lows[pair.right])
-        # The neckline bar is the divider. The second swing ends at the
-        # first return to neckline height, or at the observation boundary.
-        right_end = next(
-            (i for i in range(pair.right + 1, index + 1) if highs[i] >= neck),
-            index + 1,
-        )
-        left_count, left_share = _swing_measure(
-            lows, pair.left, pair.left_start, pair.neckline, height
-        )
-        right_count, right_share = _swing_measure(
-            lows, pair.right, pair.neckline + 1, right_end, height
-        )
+        left_count, left_share = _swing_measure(lows, pair.left, pair.right, height)
+        right_count, right_share = _swing_measure(lows, pair.right, pair.left, height)
         stop = math.nextafter(lows[pair.right], -math.inf)
         minimum, maximum = neck + 0.5 * height, neck + height
+        atr = _atr_at(ranges, pair.right, atr_period)
+        too_small = (
+            not _is_pivot_low(lows, pair.left, pivot_order, index + 1)
+            or not _is_pivot_low(lows, pair.right, pivot_order, index + 1)
+            or pair.right - pair.left < min_low_separation
+            or atr is None
+            or height < min_height_atr * atr
+        )
         state = "completed" if confirmed else "forming"
-        if not pair.has_prior_trend:
+        if too_small:
+            state = "rejected_too_small"
+        elif not pair.has_prior_trend:
             state = "rejected_no_prior_trend"
         common = {
             "kind": "bottom" if sign == 1 else "top",
@@ -326,10 +370,14 @@ def _scan(
             continue
         confirmed = closes[index] > highs[active.neckline]
         if confirmed or index == bars.height - 1:
-            if (active.has_prior_trend or include_rejected) and (
-                floor == 0 or (_average_value(values, index, _WINDOW) or 0) >= floor
-            ):
-                yield from records(active, index, confirmed)
+            if floor == 0 or (_average_value(values, index, _WINDOW) or 0) >= floor:
+                for row in records(active, index, confirmed):
+                    if (
+                        row["state"] == "rejected_too_small"
+                        or active.has_prior_trend
+                        or include_rejected
+                    ):
+                        yield row
             if confirmed:
                 used_through = index
                 active = None
@@ -434,6 +482,10 @@ def detect_patterns_detailed(
     min_average_value: float = 0,
     include_rejected: bool = False,
     round_trip_cost: float = float(ROUND_TRIP_COST),
+    pivot_order: int = _DEFAULT_PIVOT_ORDER,
+    min_low_separation: int = _DEFAULT_MIN_LOW_SEPARATION,
+    atr_period: int = _DEFAULT_ATR_PERIOD,
+    min_height_atr: float = _DEFAULT_MIN_HEIGHT_ATR,
 ) -> DoubleReversalRun:
     """Return one row per completed entry style or per forming/rejected pair.
 
@@ -445,6 +497,14 @@ def detect_patterns_detailed(
         raise ValueError("min_average_value must be non-negative")
     if not math.isfinite(round_trip_cost) or round_trip_cost < 0:
         raise ValueError("round_trip_cost must be finite and non-negative")
+    if pivot_order < 0:
+        raise ValueError("pivot_order must be non-negative")
+    if min_low_separation < 0:
+        raise ValueError("min_low_separation must be non-negative")
+    if atr_period < 1:
+        raise ValueError("atr_period must be at least 1")
+    if not math.isfinite(min_height_atr) or min_height_atr < 0:
+        raise ValueError("min_height_atr must be finite and non-negative")
     canonical, dropped, invalid = _clean_canonical_bars(bars)
     rows = []
     skipped = set(invalid)
@@ -464,8 +524,15 @@ def detect_patterns_detailed(
                     min_average_value,
                     include_rejected,
                     round_trip_cost,
+                    pivot_order,
+                    min_low_separation,
+                    atr_period,
+                    min_height_atr,
                 )
             )
+    rejected_too_small = sum(row.get("state") == "rejected_too_small" for row in rows)
+    if not include_rejected:
+        rows = [row for row in rows if row.get("state") != "rejected_too_small"]
     if any(row.get("forward_return_20") is not None for row in rows):
         series = _symbol_series(canonical, need_values=min_average_value > 0)
         baselines = {}
@@ -495,6 +562,7 @@ def detect_patterns_detailed(
         "too_short" if skipped else None,
         adam,
         eve,
+        rejected_too_small,
     )
 
 
@@ -505,6 +573,10 @@ def detect_patterns(
     min_average_value: float = 0,
     include_rejected: bool = False,
     round_trip_cost: float = float(ROUND_TRIP_COST),
+    pivot_order: int = _DEFAULT_PIVOT_ORDER,
+    min_low_separation: int = _DEFAULT_MIN_LOW_SEPARATION,
+    atr_period: int = _DEFAULT_ATR_PERIOD,
+    min_height_atr: float = _DEFAULT_MIN_HEIGHT_ATR,
 ) -> pl.DataFrame:
     return detect_patterns_detailed(
         bars,
@@ -512,6 +584,10 @@ def detect_patterns(
         min_average_value=min_average_value,
         include_rejected=include_rejected,
         round_trip_cost=round_trip_cost,
+        pivot_order=pivot_order,
+        min_low_separation=min_low_separation,
+        atr_period=atr_period,
+        min_height_atr=min_height_atr,
     ).patterns
 
 
@@ -557,6 +633,7 @@ def summarize_patterns(
                 "expectancy_r": group["net_r"].mean(),
                 "r_samples": group["net_r"].count(),
                 "excluded_tiny_risk": group["excluded_tiny_risk"].sum(),
+                "rejected_too_small": run.rejected_too_small,
                 "adam_share_cut": run.adam_share_cut,
                 "eve_share_cut": run.eve_share_cut,
             }
@@ -579,6 +656,12 @@ async def run(args: argparse.Namespace) -> int:
         min_average_value=args.liquidity_floor,
         include_rejected=args.include_rejected,
         round_trip_cost=args.round_trip_cost,
+        pivot_order=getattr(args, "pivot_order", _DEFAULT_PIVOT_ORDER),
+        min_low_separation=getattr(
+            args, "min_low_separation", _DEFAULT_MIN_LOW_SEPARATION
+        ),
+        atr_period=getattr(args, "atr_period", _DEFAULT_ATR_PERIOD),
+        min_height_atr=getattr(args, "min_height_atr", _DEFAULT_MIN_HEIGHT_ATR),
     )
     patterns = detection.patterns
     if args.state != "all":
@@ -593,13 +676,38 @@ async def run(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = _parser(
-        __doc__.splitlines()[0], "include pairs without a clear prior trend"
+        __doc__.splitlines()[0],
+        "include pairs rejected by the prior-trend or minimum-size rule",
     )
     parser.add_argument(
         "--round-trip-cost",
         type=float,
         default=float(ROUND_TRIP_COST),
         help="market round-trip cost as a fraction of entry price (default: 0.0025)",
+    )
+    parser.add_argument(
+        "--pivot-order",
+        type=int,
+        default=_DEFAULT_PIVOT_ORDER,
+        help="bars on each side a low must be the minimum of (default: 5)",
+    )
+    parser.add_argument(
+        "--min-low-separation",
+        type=int,
+        default=_DEFAULT_MIN_LOW_SEPARATION,
+        help="minimum bars between the two lows (default: 10)",
+    )
+    parser.add_argument(
+        "--atr-period",
+        type=int,
+        default=_DEFAULT_ATR_PERIOD,
+        help="ATR true-range period at the right low (default: 14)",
+    )
+    parser.add_argument(
+        "--min-height-atr",
+        type=float,
+        default=_DEFAULT_MIN_HEIGHT_ATR,
+        help="minimum height as a multiple of ATR (default: 2)",
     )
     args = parser.parse_args(argv)
     try:

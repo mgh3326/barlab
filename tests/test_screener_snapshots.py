@@ -7,20 +7,20 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from barlab.screener_snapshots import pipeline, store
-from barlab.screener_snapshots.cli import run
+from barlab.screener_snapshots.cli import _expected_baseline_date, run
 from tests.aio import aio
 
 DAY = date(2026, 5, 12)
 
 
 def bars(symbol: str, closes: list[int], *, market: str, volume: int) -> list[dict]:
-    timezone = ZoneInfo("Asia/Seoul" if market == "kr" else "America/New_York")
+    timezone = ZoneInfo("Asia/Seoul" if market == "kr" else "UTC")
     return [
         {
             "symbol": symbol,
             "time": datetime.combine(
                 DAY - timedelta(days=len(closes) - index - 1),
-                time(15),
+                time(15) if market == "kr" else time.min,
                 tzinfo=timezone,
             ).astimezone(UTC),
             "close": Decimal(value),
@@ -163,6 +163,48 @@ async def test_missing_bars_use_at_unavailable_ohlcv_reason():
     result = await run("us", DAY, reader=reader)
     assert result["built"] == 0
     assert result["missing_reasons"] == {"unavailable OHLCV data": 1}
+
+
+@aio
+async def test_compare_detects_stored_rows_when_no_symbols_have_bars():
+    stored = {
+        "market": "us",
+        "symbol": "AAPL",
+        "snapshot_date": DAY,
+        **{column: None for column in pipeline.VALUE_COLUMNS},
+    }
+    reader = FakeConn(
+        bars_rows=[{"symbol": "EMPTY", "time": None}], stored_rows=[stored]
+    )
+
+    result = await run("us", DAY, compare=True, reader=reader)
+
+    assert result["match"] is False
+    assert result["missing_in_recompute"] == 1
+    assert any("snapshot_date = ANY" in sql for sql in reader.calls)
+    assert not any("symbol = ANY" in sql for sql in reader.calls)
+
+
+def test_us_daily_midnight_is_the_same_session_date_and_cutoff_is_utc():
+    raw = bars("AAPL", [10, 11, 12, 13, 14], market="us", volume=10)
+    planned, _ = pipeline.build_snapshots("us", raw, today=DAY)
+    assert planned[0]["snapshot_date"] == DAY
+    assert store.cutoff_timestamp("us", DAY) == datetime.combine(
+        DAY + timedelta(days=1), time.min, tzinfo=UTC
+    )
+    assert "AT TIME ZONE 'UTC'" in store.bars_sql("us")
+
+
+def test_kr_default_date_uses_sessions_on_weekends_and_holidays():
+    from barlab.signals import krx_calendar
+
+    saturday_morning = datetime(2026, 12, 12, 10, tzinfo=ZoneInfo("Asia/Seoul"))
+    assert _expected_baseline_date("kr", saturday_morning) == date(2026, 12, 11)
+    holiday_evening = datetime(2026, 6, 3, 17, tzinfo=ZoneInfo("Asia/Seoul"))
+    expected = krx_calendar.previous_trading_session(date(2026, 6, 3))
+    assert _expected_baseline_date("kr", holiday_evening) == expected
+    monday_before_close = datetime(2026, 12, 14, 10, tzinfo=ZoneInfo("Asia/Seoul"))
+    assert _expected_baseline_date("kr", monday_before_close) == date(2026, 12, 11)
 
 
 @aio

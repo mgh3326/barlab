@@ -19,6 +19,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from barlab.pi import pi_read_transaction
+from barlab.signals import krx_calendar
 
 from .compare import diff_rows
 from .pipeline import add_missing_reasons, build_snapshots
@@ -56,7 +57,7 @@ async def run(
         symbols, bars = await load_bars(conn, market, day)
         snapshots, _ = build_snapshots(market, bars, today=day)
         missing = add_missing_reasons(snapshots, symbols)
-        stored = await load_stored(conn, market, snapshots)
+        stored = await load_stored(conn, market, snapshots, day)
         return symbols, snapshots, missing, stored
 
     if reader is None:
@@ -75,13 +76,13 @@ async def run(
             try:
                 # Re-read immediately before writing so only rows that differ
                 # from the writer's current view are sent to the upsert.
-                latest_stored = await load_stored(conn, market, snapshots)
+                latest_stored = await load_stored(conn, market, snapshots, day)
                 changed = changed_rows(snapshots, latest_stored)
                 written = await write_changed(conn, changed)
             finally:
                 await conn.close()
         else:
-            latest_stored = await load_stored(writer, market, snapshots)
+            latest_stored = await load_stored(writer, market, snapshots, day)
             changed = changed_rows(snapshots, latest_stored)
             written = await write_changed(writer, changed)
     return {
@@ -116,14 +117,15 @@ def _expected_baseline_date(market: str, now: datetime) -> date:
     local = now.astimezone(tz)
     today = local.date()
     if market == "kr":
-        while today.weekday() >= 5:
-            today -= timedelta(days=1)
-        if (local.hour, local.minute) >= (16, 20):
+        is_session = krx_calendar.is_trading_session(today)
+        if is_session and (local.hour, local.minute) >= (16, 20):
             return today
-        prior = today - timedelta(days=1)
-        while prior.weekday() >= 5:
-            prior -= timedelta(days=1)
-        return prior
+        previous = krx_calendar.previous_trading_session(
+            today if is_session else today + timedelta(days=1)
+        )
+        if previous is None:
+            raise ValueError("calendar_unknown")
+        return previous
     import exchange_calendars as xcals
     import pandas as pd
 

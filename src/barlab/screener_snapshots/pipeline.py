@@ -50,7 +50,9 @@ def _session_day(value: Any, market: str) -> date:
         value = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if value.tzinfo is None:
         value = value.replace(tzinfo=ZoneInfo("UTC"))
-    tz = ZoneInfo("Asia/Seoul" if market == "kr" else "America/New_York")
+    # Daily US candle ``time`` is UTC midnight on the session date; KR candle
+    # timestamps encode local midnight in UTC.
+    tz = ZoneInfo("Asia/Seoul" if market == "kr" else "UTC")
     return value.astimezone(tz).date()
 
 
@@ -99,19 +101,23 @@ def build_snapshots(
     if not records:
         return [], {}
     frame = pl.DataFrame(records).with_columns(
-        pl.col("time").map_elements(
-            lambda value: _session_day(value, market), return_dtype=pl.Date
-        ).alias("session_date"),
+        pl.col("time")
+        .map_elements(lambda value: _session_day(value, market), return_dtype=pl.Date)
+        .alias("session_date"),
         pl.col("close").cast(pl.Decimal(precision=38, scale=10)),
     )
     # SQL already bounds the input to the completed as-of date and 30 rows per
     # symbol. Keep ordering explicit here to make fixture and query paths equal.
-    frame = frame.filter(pl.col("session_date") <= today).sort(["symbol", "session_date"])
+    frame = frame.filter(pl.col("session_date") <= today).sort(
+        ["symbol", "session_date"]
+    )
     snapshots: list[dict[str, Any]] = []
     for group in frame.partition_by("symbol", maintain_order=True):
         group = group.tail(LOOKBACK)
         symbol = group.item(0, "symbol")
-        closes = [_decimal(v) for v in group.get_column("close").to_list() if v is not None]
+        closes = [
+            _decimal(v) for v in group.get_column("close").to_list() if v is not None
+        ]
         if not closes:
             continue
         metrics = derive_metrics(closes)
@@ -147,4 +153,6 @@ def add_missing_reasons(
     snapshots: list[dict[str, Any]], symbols: Iterable[str]
 ) -> dict[str, str]:
     built = {row["symbol"] for row in snapshots}
-    return {symbol: "unavailable OHLCV data" for symbol in symbols if symbol not in built}
+    return {
+        symbol: "unavailable OHLCV data" for symbol in symbols if symbol not in built
+    }

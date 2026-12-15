@@ -14,7 +14,7 @@ AT_PI_WRITE_DSN = "AT_PI_WRITE_DSN"
 
 _TABLES = {
     "kr": ("kr_symbol_universe", "kr_candles_1d", "venue", "KRX", "Asia/Seoul"),
-    "us": ("us_symbol_universe", "us_candles_1d", "exchange", None, "America/New_York"),
+    "us": ("us_symbol_universe", "us_candles_1d", "exchange", None, "UTC"),
 }
 _SNAPSHOT_VALUE_SELECT = ", ".join(VALUE_COLUMNS)
 
@@ -73,20 +73,18 @@ async def load_bars(
 
 
 async def load_stored(
-    conn: Any, market: str, snapshots: list[dict[str, Any]]
+    conn: Any,
+    market: str,
+    snapshots: list[dict[str, Any]],
+    requested_date: date,
 ) -> dict[tuple[str, date], dict[str, Any]]:
-    if not snapshots:
-        return {}
-    dates = sorted({row["snapshot_date"] for row in snapshots})
-    symbols = sorted({row["symbol"] for row in snapshots})
+    dates = sorted({requested_date, *(row["snapshot_date"] for row in snapshots)})
     rows = await conn.fetch(
         f"SELECT market, symbol, snapshot_date, {_SNAPSHOT_VALUE_SELECT} "
         "FROM public.invest_screener_snapshots "
-        "WHERE market = $1 AND snapshot_date = ANY($2::date[]) "
-        "AND symbol = ANY($3::text[])",
+        "WHERE market = $1 AND snapshot_date = ANY($2::date[])",
         market,
         dates,
-        symbols,
     )
     return {(row["symbol"], row["snapshot_date"]): dict(row) for row in rows}
 

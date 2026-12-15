@@ -124,7 +124,9 @@ def _fixed_shape(count: int, share: float) -> str:
     return "ambiguous"
 
 
-def _calibrate_shapes(rows: list[dict[str, object]]) -> tuple[float | None, float | None]:
+def _calibrate_shapes(
+    rows: list[dict[str, object]],
+) -> tuple[float | None, float | None]:
     # Each completed pair contributes two swings, independent of its fills.
     shares = pl.Series(
         [
@@ -153,7 +155,9 @@ def _calibrate_shapes(rows: list[dict[str, object]]) -> tuple[float | None, floa
                 shape = "ambiguous"
             row[f"{side}_shape"] = shape
         combination = f"{row['left_shape']}_{row['right_shape']}"
-        row["combination"] = combination if combination in _COMBINATIONS else "ambiguous"
+        row["combination"] = (
+            combination if combination in _COMBINATIONS else "ambiguous"
+        )
     return adam, eve
 
 
@@ -454,7 +458,12 @@ def detect_patterns_detailed(
             rows.extend(
                 {"symbol": symbol, "timeframe": timeframe, **row}
                 for row in _scan(
-                    group, sign, tick, min_average_value, include_rejected, round_trip_cost
+                    group,
+                    sign,
+                    tick,
+                    min_average_value,
+                    include_rejected,
+                    round_trip_cost,
                 )
             )
     if any(row.get("forward_return_20") is not None for row in rows):

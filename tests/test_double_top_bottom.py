@@ -360,15 +360,29 @@ def test_cli_calibrates_once_per_completed_pair(monkeypatch, tmp_path, capsys):
         ]
     )
 
-    async def load(market, timeframe, since):
+    async def load(market, timeframe, since, *, symbols, top_n, daily_loader):
         assert (market, timeframe, since) == ("upbit", "4h", None)
+        assert symbols == ("X", "Y", "Z", "forming")
+        assert top_n is None
         return bars
 
-    monkeypatch.setattr(double_top_bottom, "load_bars", load)
+    monkeypatch.setattr(double_top_bottom, "load_pattern_bars", load)
     output = tmp_path / "patterns.csv"
-    assert double_top_bottom.main(
-        ["--market", "upbit", "--timeframe", "4h", "--out", str(output)]
-    ) == 0
+    assert (
+        double_top_bottom.main(
+            [
+                "--market",
+                "upbit",
+                "--timeframe",
+                "4h",
+                "--symbols",
+                "X,Y,Z,forming",
+                "--out",
+                str(output),
+            ]
+        )
+        == 0
+    )
     all_patterns = pl.read_csv(output)
     assert all_patterns.filter(pl.col("state") == "forming").height == 1
     patterns = all_patterns.filter(pl.col("state") == "completed")
@@ -425,12 +439,16 @@ def test_middle_tercile_keeps_swing_ambiguous():
         [
             _bars("adam", "adam"),
             _bars("ambiguous", "eve").with_columns(pl.lit("Y").alias("symbol")),
-            _bars("eve", "ambiguous", top=True).with_columns(pl.lit("Z").alias("symbol")),
+            _bars("eve", "ambiguous", top=True).with_columns(
+                pl.lit("Z").alias("symbol")
+            ),
         ]
     )
     patterns = detect_patterns(bars).filter(pl.col("entry_style") == "a")
     assert patterns["left_shape"].to_list() == ["adam", "ambiguous", "eve"]
     assert patterns["right_shape"].to_list() == ["adam", "eve", "ambiguous"]
     assert patterns["combination"].to_list() == [
-        "adam_adam", "ambiguous", "ambiguous",
+        "adam_adam",
+        "ambiguous",
+        "ambiguous",
     ]

@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 from collections import defaultdict
+from contextlib import nullcontext
 from datetime import UTC, date, datetime
 
 from barlab.pi import pi_read_transaction
@@ -110,26 +111,29 @@ async def _run(args: argparse.Namespace) -> int:
                 )
         else:
             summary["runs"] = []
-            for preset in presets:
-                evaluation = evaluate(
-                    preset,
-                    inputs.universe,
-                    unavailable_reason=inputs.unavailable_reason,
-                )
-                run = evaluation.summary()
-                run["top10"] = [
-                    {
-                        "symbol": row.symbol,
-                        "rank": row.rank,
-                        "metric_values": row.values,
-                    }
-                    for row in evaluation.ranked[:10]
-                ]
-                if writer is not None:
-                    run["run_id"] = await store.persist(
-                        writer, inputs, evaluation, computed_at=computed_at
+            # The latest-run comparison reconstructs the input scope from the
+            # committed peers, so the preset batch must publish together.
+            async with writer.transaction() if writer is not None else nullcontext():
+                for preset in presets:
+                    evaluation = evaluate(
+                        preset,
+                        inputs.universe,
+                        unavailable_reason=inputs.unavailable_reason,
                     )
-                summary["runs"].append(run)
+                    run = evaluation.summary()
+                    run["top10"] = [
+                        {
+                            "symbol": row.symbol,
+                            "rank": row.rank,
+                            "metric_values": row.values,
+                        }
+                        for row in evaluation.ranked[:10]
+                    ]
+                    if writer is not None:
+                        run["run_id"] = await store.persist(
+                            writer, inputs, evaluation, computed_at=computed_at
+                        )
+                    summary["runs"].append(run)
         if writer is not None:
             summary["mode"] = "committed"
     finally:

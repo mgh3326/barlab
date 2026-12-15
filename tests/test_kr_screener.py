@@ -300,31 +300,41 @@ class Reader:
 
 
 class Writer:
-    def __init__(self, *, reject_children=False):
+    def __init__(self, *, reject_children=False, reject_preset=None):
         self.transactions = []
         self.closed = False
         self.pending = None
         self.reject_children = reject_children
+        self.reject_preset = reject_preset
 
     @asynccontextmanager
     async def transaction(self):
-        assert self.pending is None
-        self.pending = []
+        outer = self.pending is None
+        if outer:
+            self.pending = []
+        start = len(self.pending)
         try:
             yield
-            self.transactions.append(self.pending)
+            if outer:
+                self.transactions.append(self.pending)
+        except Exception:
+            del self.pending[start:]
+            raise
         finally:
-            self.pending = None
+            if outer:
+                self.pending = None
 
     async def execute(self, statement, *args):
         assert statement in (store._INSERT_RUN, store._INSERT_GRADE_RUN)
-        assert self.pending == []
+        assert self.pending is not None
+        if statement == store._INSERT_RUN and args[1] == self.reject_preset:
+            raise RuntimeError("preset publication failed")
         self.pending.append((statement, args))
 
     async def executemany(self, statement, args):
         assert statement in (store._INSERT_ROWS, store._INSERT_GRADE_ROWS)
-        assert len(self.pending) == 1
-        assert all(args[0] == self.pending[0][1][0] for args in args)
+        assert self.pending
+        assert all(row[0] == self.pending[-1][1][0] for row in args)
         if self.reject_children:
             raise RuntimeError("child insert failed")
         self.pending.append((statement, args))
@@ -439,12 +449,12 @@ def test_compare_reads_latest_cutoff_and_reports_exact_text(
     assert changed["header"] == {}
 
 
-def test_publish_one_insert_transaction_per_run(monkeypatch, capsys, golden):
+def test_publish_one_insert_transaction_per_batch(monkeypatch, capsys, golden):
     writer = Writer()
     _wire(monkeypatch, Reader(), writer)
     args = ["--date", str(DAY), "--cutoff", CUTOFF.isoformat(), "--commit"]
     assert cli.main(["run", "--all", *args]) == 0
-    assert len(writer.transactions) == 29
+    assert len(writer.transactions) == 1
     assert writer.closed
     assert json.loads(capsys.readouterr().out)["mode"] == "committed"
     assert all(
@@ -452,10 +462,19 @@ def test_publish_one_insert_transaction_per_run(monkeypatch, capsys, golden):
         for tx in writer.transactions
         for statement, _ in tx
     )
-    preset_runs = {tx[0][1][1]: tx for tx in writer.transactions}
+    parents = {
+        params[1]: params
+        for statement, params in writer.transactions[0]
+        if statement == store._INSERT_RUN
+    }
+    children = {
+        rows[0][0]: rows
+        for statement, rows in writer.transactions[0]
+        if statement == store._INSERT_ROWS
+    }
+    assert len(parents) == 29
     for preset, expected in golden["runs"].items():
-        (parent, *children) = preset_runs[preset]
-        header = parent[1]
+        header = parents[preset]
         assert header[2:4] == (expected["version"], DAY)
         assert json.loads(header[6]) == expected["input_basis"]
         assert header[7:11] == tuple(
@@ -465,7 +484,7 @@ def test_publish_one_insert_transaction_per_run(monkeypatch, capsys, golden):
         assert [json.loads(arg) for arg in header[11:]] == [
             expected[key] for key in ("undeterminable", "missing_metrics", "caveats")
         ]
-        rows = children[0][1] if children else []
+        rows = children.get(header[0], [])
         assert [
             {"symbol": symbol, "rank": rank, "metric_values": json.loads(metrics)}
             for _, symbol, rank, metrics in rows
@@ -495,4 +514,23 @@ def test_child_failure_rolls_back_parent():
     result = evaluate(preset, session.universe)
     with pytest.raises(RuntimeError, match="child insert failed"):
         asyncio.run(store.persist(writer, session, result, computed_at=CUTOFF))
+    assert writer.transactions == []
+
+
+def test_failed_batch_publishes_no_preset(monkeypatch):
+    writer = Writer(reject_preset="high_dividend")
+    _wire(monkeypatch, Reader(), writer)
+    with pytest.raises(RuntimeError, match="preset publication failed"):
+        cli.main(
+            [
+                "run",
+                "--all",
+                "--date",
+                str(DAY),
+                "--cutoff",
+                CUTOFF.isoformat(),
+                "--commit",
+            ]
+        )
+    assert writer.closed
     assert writer.transactions == []

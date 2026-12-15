@@ -7,7 +7,7 @@ import asyncio
 import math
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from fractions import Fraction
 from itertools import product
@@ -33,12 +33,27 @@ from .cup_handle import (
 from .diamond import _PRIOR_BARS, _PRIOR_MOVE, _WINDOW
 
 _RIM_TOLERANCE = 0.05
+_DEFAULT_RIM_TOLERANCE = 2 * _RIM_TOLERANCE
 _RETEST_WINDOW = 10
 _DEFAULT_PIVOT_ORDER = 5
-_DEFAULT_MIN_LOW_SEPARATION = 10
+_DEFAULT_MIN_LOW_SEPARATION = 5
 _DEFAULT_ATR_PERIOD = 14
-_DEFAULT_MIN_HEIGHT_ATR = 2.0
-_COMBINATIONS = ("adam_adam", "adam_eve", "eve_adam", "eve_eve", "ambiguous")
+_DEFAULT_MIN_HEIGHT_ATR = 1.0
+# Candidate pairs are counted once under the first rule they fail, in this order.
+REJECTION_REASONS = (
+    "no_pivot",
+    "too_close",
+    "too_shallow_atr",
+    "rim_mismatch",
+    "no_prior_trend",
+    "no_breakout",
+)
+_NAMED_COMBINATIONS = ("adam_adam", "adam_eve", "eve_adam", "eve_eve")
+_COMBINATIONS = (*_NAMED_COMBINATIONS, "ambiguous")
+_SWEEP_PIVOT_ORDERS = (3, 5)
+_SWEEP_MIN_LOW_SEPARATIONS = (5, 10)
+_SWEEP_MIN_HEIGHT_ATRS = (1.0, 1.5, 2.0)
+_SWEEP_RIM_TOLERANCES = (_RIM_TOLERANCE, 2 * _RIM_TOLERANCE)
 _DATE = pl.Datetime("us", "UTC")
 PATTERN_SCHEMA = {
     "symbol": pl.String,
@@ -91,10 +106,21 @@ SUMMARY_SCHEMA = {
     "expectancy_r": pl.Float64,
     "r_samples": pl.Int64,
     "excluded_tiny_risk": pl.Int64,
-    "rejected_too_small": pl.Int64,
+    **{f"rejected_{reason}": pl.Int64 for reason in REJECTION_REASONS},
     "adam_share_cut": pl.Float64,
     "eve_share_cut": pl.Float64,
     "pullback_rate": pl.Float64,
+}
+SWEEP_SCHEMA = {
+    "market": pl.String,
+    "timeframe": pl.String,
+    "pivot_order": pl.Int64,
+    "min_low_separation": pl.Int64,
+    "min_height_atr": pl.Float64,
+    "rim_tolerance": pl.Float64,
+    "completed": pl.Int64,
+    **{name: pl.Int64 for name in _NAMED_COMBINATIONS},
+    "expectancy_a": pl.Float64,
 }
 
 
@@ -102,7 +128,9 @@ SUMMARY_SCHEMA = {
 class DoubleReversalRun(DetectionRun):
     adam_share_cut: float | None
     eve_share_cut: float | None
-    rejected_too_small: int = 0
+    rejection_counts: dict[str, int] = field(
+        default_factory=lambda: dict.fromkeys(REJECTION_REASONS, 0)
+    )
 
 
 @dataclass(frozen=True)
@@ -152,6 +180,38 @@ def _atr_at(ranges: list[float], index: int, period: int) -> float | None:
     if start < 0:
         return None
     return sum(ranges[start : index + 1]) / period
+
+
+def _rejection_reason(
+    lows: list[float],
+    highs: list[float],
+    ranges: list[float],
+    pair: _Pair,
+    *,
+    end: int,
+    pivot_order: int,
+    min_low_separation: int,
+    atr_period: int,
+    min_height_atr: float,
+    rim_tolerance: float,
+) -> str | None:
+    """Return the first rule a candidate pair fails, in REJECTION_REASONS order."""
+    if not (
+        _is_pivot_low(lows, pair.left, pivot_order, end)
+        and _is_pivot_low(lows, pair.right, pivot_order, end)
+    ):
+        return "no_pivot"
+    if pair.right - pair.left < min_low_separation:
+        return "too_close"
+    atr = _atr_at(ranges, pair.right, atr_period)
+    height = highs[pair.neckline] - min(lows[pair.left], lows[pair.right])
+    if atr is None or height < min_height_atr * atr:
+        return "too_shallow_atr"
+    if abs(lows[pair.right] - lows[pair.left]) > abs(lows[pair.left]) * rim_tolerance:
+        return "rim_mismatch"
+    if not pair.has_prior_trend:
+        return "no_prior_trend"
+    return None
 
 
 def _fixed_shape(count: int, share: float) -> str:
@@ -226,6 +286,8 @@ def _scan(
     min_low_separation: int,
     atr_period: int,
     min_height_atr: float,
+    rim_tolerance: float,
+    rejection_counts: dict[str, int],
 ) -> Iterator[dict[str, object]]:
     """Scan in signed prices, so a top is a reflected bottom."""
     times, values = (bars[column].to_list() for column in ("time", "value"))
@@ -242,6 +304,24 @@ def _scan(
     flat_start = 0
     used_through = -1
 
+    def reason_for(pair: _Pair, end: int) -> str | None:
+        return _rejection_reason(
+            lows,
+            highs,
+            ranges,
+            pair,
+            end=end,
+            pivot_order=pivot_order,
+            min_low_separation=min_low_separation,
+            atr_period=atr_period,
+            min_height_atr=min_height_atr,
+            rim_tolerance=rim_tolerance,
+        )
+
+    def count_unresolved(pair: _Pair, end: int) -> None:
+        reason = reason_for(pair, end)
+        rejection_counts[reason or "no_breakout"] += 1
+
     def records(
         pair: _Pair, index: int, confirmed: bool
     ) -> Iterator[dict[str, object]]:
@@ -251,19 +331,17 @@ def _scan(
         right_count, right_share = _swing_measure(lows, pair.right, pair.left, height)
         stop = math.nextafter(lows[pair.right], -math.inf)
         minimum, maximum = neck + 0.5 * height, neck + height
-        atr = _atr_at(ranges, pair.right, atr_period)
-        too_small = (
-            not _is_pivot_low(lows, pair.left, pivot_order, index + 1)
-            or not _is_pivot_low(lows, pair.right, pivot_order, index + 1)
-            or pair.right - pair.left < min_low_separation
-            or atr is None
-            or height < min_height_atr * atr
-        )
-        state = "completed" if confirmed else "forming"
-        if too_small:
+        reason = reason_for(pair, index + 1)
+        if reason is not None:
+            rejection_counts[reason] += 1
+        elif not confirmed:
+            rejection_counts["no_breakout"] += 1
+        if reason in ("no_pivot", "too_close", "too_shallow_atr", "rim_mismatch"):
             state = "rejected_too_small"
-        elif not pair.has_prior_trend:
+        elif reason == "no_prior_trend":
             state = "rejected_no_prior_trend"
+        else:
+            state = "completed" if confirmed else "forming"
         common = {
             "kind": "bottom" if sign == 1 else "top",
             "direction": "bullish" if sign == 1 else "bearish",
@@ -332,40 +410,51 @@ def _scan(
                 if (
                     previous_low is not None
                     and previous_low > used_through
-                    and (
-                        abs(lows[right] - lows[previous_low])
-                        <= abs(lows[previous_low]) * _RIM_TOLERANCE
-                        and right - previous_low > 1
-                    )
+                    and right - previous_low > 1
                 ):
                     left = previous_low
                     neck = max(range(left + 1, right), key=highs.__getitem__)
                     if highs[neck] > max(lows[left], lows[right]):
-                        left_start = next(
-                            (
-                                i + 1
-                                for i in range(left - 1, used_through, -1)
-                                if highs[i] >= highs[neck]
-                            ),
-                            used_through + 1,
+                        rim_ok = (
+                            abs(lows[right] - lows[left])
+                            <= abs(lows[left]) * rim_tolerance
                         )
-                        # Apply the diamond trend rule before the first swing.
-                        prior = left_start > _PRIOR_BARS and (
-                            sign
-                            * (
-                                originals[left_start - 1]
-                                / originals[left_start - 1 - _PRIOR_BARS]
-                                - 1
+                        if not rim_ok:
+                            candidate = _Pair(left, right, neck, 0, True)
+                            reason = reason_for(
+                                candidate,
+                                min(bars.height, right + pivot_order + 1),
                             )
-                            <= -_PRIOR_MOVE
-                        )
-                        active = _Pair(left, right, neck, left_start, prior)
+                            rejection_counts[reason or "rim_mismatch"] += 1
+                        else:
+                            left_start = next(
+                                (
+                                    i + 1
+                                    for i in range(left - 1, used_through, -1)
+                                    if highs[i] >= highs[neck]
+                                ),
+                                used_through + 1,
+                            )
+                            # Apply the diamond trend rule before the first swing.
+                            prior = left_start > _PRIOR_BARS and (
+                                sign
+                                * (
+                                    originals[left_start - 1]
+                                    / originals[left_start - 1 - _PRIOR_BARS]
+                                    - 1
+                                )
+                                <= -_PRIOR_MOVE
+                            )
+                            if active is not None:
+                                count_unresolved(active, index + 1)
+                            active = _Pair(left, right, neck, left_start, prior)
                 previous_low = right
             flat_start = index
 
         if active is None:
             continue
         if lows[index] < lows[active.right]:
+            count_unresolved(active, index + 1)
             active = None
             continue
         confirmed = closes[index] > highs[active.neckline]
@@ -486,12 +575,15 @@ def detect_patterns_detailed(
     min_low_separation: int = _DEFAULT_MIN_LOW_SEPARATION,
     atr_period: int = _DEFAULT_ATR_PERIOD,
     min_height_atr: float = _DEFAULT_MIN_HEIGHT_ATR,
+    rim_tolerance: float = _DEFAULT_RIM_TOLERANCE,
 ) -> DoubleReversalRun:
     """Return one row per completed entry style or per forming/rejected pair.
 
     Returns and costs are fractions. Outcomes run from entry through the
     close 20 bars later, the mark for any position still open. The baseline
     uses the existing market close-to-close return from the entry date.
+    Rejection counts classify each candidate pair under the first rule it
+    fails, in ``REJECTION_REASONS`` order.
     """
     if min_average_value < 0:
         raise ValueError("min_average_value must be non-negative")
@@ -505,9 +597,12 @@ def detect_patterns_detailed(
         raise ValueError("atr_period must be at least 1")
     if not math.isfinite(min_height_atr) or min_height_atr < 0:
         raise ValueError("min_height_atr must be finite and non-negative")
+    if not math.isfinite(rim_tolerance) or rim_tolerance < 0:
+        raise ValueError("rim_tolerance must be finite and non-negative")
     canonical, dropped, invalid = _clean_canonical_bars(bars)
     rows = []
     skipped = set(invalid)
+    rejection_counts = dict.fromkeys(REJECTION_REASONS, 0)
     for (symbol,), group in canonical.group_by("symbol", maintain_order=True):
         if group.height < 5:
             skipped.add(symbol)
@@ -528,9 +623,10 @@ def detect_patterns_detailed(
                     min_low_separation,
                     atr_period,
                     min_height_atr,
+                    rim_tolerance,
+                    rejection_counts,
                 )
             )
-    rejected_too_small = sum(row.get("state") == "rejected_too_small" for row in rows)
     if not include_rejected:
         rows = [row for row in rows if row.get("state") != "rejected_too_small"]
     if any(row.get("forward_return_20") is not None for row in rows):
@@ -554,15 +650,15 @@ def detect_patterns_detailed(
                 row["excess_return_20"] = row["forward_return_20"] - signed
     adam, eve = _calibrate_shapes(rows)
     return DoubleReversalRun(
-        pl.DataFrame(rows, schema=PATTERN_SCHEMA),
-        canonical,
-        dropped,
-        len(invalid),
-        len(skipped),
-        "too_short" if skipped else None,
-        adam,
-        eve,
-        rejected_too_small,
+        patterns=pl.DataFrame(rows, schema=PATTERN_SCHEMA),
+        bars=canonical,
+        dropped_invalid_bars=dropped,
+        symbols_with_invalid_bars=len(invalid),
+        symbols_skipped=len(skipped),
+        skip_reason="too_short" if skipped else None,
+        adam_share_cut=adam,
+        eve_share_cut=eve,
+        rejection_counts=rejection_counts,
     )
 
 
@@ -577,6 +673,7 @@ def detect_patterns(
     min_low_separation: int = _DEFAULT_MIN_LOW_SEPARATION,
     atr_period: int = _DEFAULT_ATR_PERIOD,
     min_height_atr: float = _DEFAULT_MIN_HEIGHT_ATR,
+    rim_tolerance: float = _DEFAULT_RIM_TOLERANCE,
 ) -> pl.DataFrame:
     return detect_patterns_detailed(
         bars,
@@ -588,6 +685,7 @@ def detect_patterns(
         min_low_separation=min_low_separation,
         atr_period=atr_period,
         min_height_atr=min_height_atr,
+        rim_tolerance=rim_tolerance,
     ).patterns
 
 
@@ -633,12 +731,70 @@ def summarize_patterns(
                 "expectancy_r": group["net_r"].mean(),
                 "r_samples": group["net_r"].count(),
                 "excluded_tiny_risk": group["excluded_tiny_risk"].sum(),
-                "rejected_too_small": run.rejected_too_small,
+                **{
+                    f"rejected_{reason}": run.rejection_counts[reason]
+                    for reason in REJECTION_REASONS
+                },
                 "adam_share_cut": run.adam_share_cut,
                 "eve_share_cut": run.eve_share_cut,
             }
         )
     return pl.DataFrame(rows, schema=SUMMARY_SCHEMA)
+
+
+def sweep_patterns(
+    bars: pl.DataFrame,
+    *,
+    market: str,
+    timeframe: str,
+    min_average_value: float = 0,
+    round_trip_cost: float = float(ROUND_TRIP_COST),
+    atr_period: int = _DEFAULT_ATR_PERIOD,
+) -> pl.DataFrame:
+    """Run the sensitivity grid and report pair counts plus style-a expectancy."""
+    rows = []
+    for (
+        pivot_order,
+        min_low_separation,
+        min_height_atr,
+        rim_tolerance,
+    ) in product(
+        _SWEEP_PIVOT_ORDERS,
+        _SWEEP_MIN_LOW_SEPARATIONS,
+        _SWEEP_MIN_HEIGHT_ATRS,
+        _SWEEP_RIM_TOLERANCES,
+    ):
+        run = detect_patterns_detailed(
+            bars,
+            timeframe=timeframe,
+            min_average_value=min_average_value,
+            round_trip_cost=round_trip_cost,
+            pivot_order=pivot_order,
+            min_low_separation=min_low_separation,
+            atr_period=atr_period,
+            min_height_atr=min_height_atr,
+            rim_tolerance=rim_tolerance,
+        )
+        completed = run.patterns.filter(
+            (pl.col("state") == "completed") & (pl.col("entry_style") == "a")
+        )
+        rows.append(
+            {
+                "market": market,
+                "timeframe": timeframe,
+                "pivot_order": pivot_order,
+                "min_low_separation": min_low_separation,
+                "min_height_atr": min_height_atr,
+                "rim_tolerance": rim_tolerance,
+                "completed": completed.height,
+                **{
+                    name: completed.filter(pl.col("combination") == name).height
+                    for name in _NAMED_COMBINATIONS
+                },
+                "expectancy_a": completed["net_r"].mean(),
+            }
+        )
+    return pl.DataFrame(rows, schema=SWEEP_SCHEMA)
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -650,6 +806,19 @@ async def run(args: argparse.Namespace) -> int:
         top_n=args.top_n,
         daily_loader=load_bars,
     )
+    if getattr(args, "sweep", False):
+        table = sweep_patterns(
+            bars,
+            market=args.market,
+            timeframe=args.timeframe,
+            min_average_value=args.liquidity_floor,
+            round_trip_cost=args.round_trip_cost,
+            atr_period=getattr(args, "atr_period", _DEFAULT_ATR_PERIOD),
+        )
+        table.write_csv(sys.stdout)
+        if args.out is not None:
+            table.write_csv(args.out)
+        return 0
     detection = detect_patterns_detailed(
         bars,
         timeframe=args.timeframe,
@@ -662,6 +831,7 @@ async def run(args: argparse.Namespace) -> int:
         ),
         atr_period=getattr(args, "atr_period", _DEFAULT_ATR_PERIOD),
         min_height_atr=getattr(args, "min_height_atr", _DEFAULT_MIN_HEIGHT_ATR),
+        rim_tolerance=getattr(args, "rim_tolerance", _DEFAULT_RIM_TOLERANCE),
     )
     patterns = detection.patterns
     if args.state != "all":
@@ -689,25 +859,36 @@ def main(argv: list[str] | None = None) -> int:
         "--pivot-order",
         type=int,
         default=_DEFAULT_PIVOT_ORDER,
-        help="bars on each side a low must be the minimum of (default: 5)",
+        help=f"bars on each side a low must be the minimum of (default: {_DEFAULT_PIVOT_ORDER})",
     )
     parser.add_argument(
         "--min-low-separation",
         type=int,
         default=_DEFAULT_MIN_LOW_SEPARATION,
-        help="minimum bars between the two lows (default: 10)",
+        help=f"minimum bars between the two lows (default: {_DEFAULT_MIN_LOW_SEPARATION})",
     )
     parser.add_argument(
         "--atr-period",
         type=int,
         default=_DEFAULT_ATR_PERIOD,
-        help="ATR true-range period at the right low (default: 14)",
+        help=f"ATR true-range period at the right low (default: {_DEFAULT_ATR_PERIOD})",
     )
     parser.add_argument(
         "--min-height-atr",
         type=float,
         default=_DEFAULT_MIN_HEIGHT_ATR,
-        help="minimum height as a multiple of ATR (default: 2)",
+        help=f"minimum height as a multiple of ATR (default: {_DEFAULT_MIN_HEIGHT_ATR})",
+    )
+    parser.add_argument(
+        "--rim-tolerance",
+        type=float,
+        default=_DEFAULT_RIM_TOLERANCE,
+        help=f"maximum rim mismatch as a fraction of the left rim price (default: {_DEFAULT_RIM_TOLERANCE})",
+    )
+    parser.add_argument(
+        "--sweep",
+        action="store_true",
+        help="run the sensitivity grid and print one row per setting",
     )
     args = parser.parse_args(argv)
     try:

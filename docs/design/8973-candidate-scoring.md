@@ -6,8 +6,8 @@
 
 - 코드 기준은 `auto_trader@afae3b15197f139341ccdd1390142252e4b7f268`, 최초 `barlab@b6946393c58633da18e7d0247082dfc8e2bf32da`다. 작성 중 `daily_indicators` hk 9045가 `barlab@b1fb87e6d5afdd3e8a7123efb2fc524418371437`로 합쳐져 그 구현도 별도 기준으로 표시한다. AT의 현재 설정은 `v6`이며 계약의 `v5` 잠정 요인 규칙도 그대로 적용된다. 정책 파일·해시가 다른 비교는 실패로 취급한다. [AT config:1-18,38-74][policy] · [AT contract:2801-2818][v5]
 - 각 빌드는 후보 종목의 직전 75일 일봉과 필요한 개정본을 읽고 종목마다 가격 요인을 계산한다. 활성 정책이 요구하는 경우 세션 시작부터의 분봉도 읽는다. 팔로워는 30초마다 확인하지만 회차 간 최소 간격은 KR/US 5분, crypto 15분이다. 매 분봉 수신이 그때마다 감지될 수 있다는 뜻이지 30초마다 빌드한다는 뜻은 아니다. [AT inputs.py:122,666-729,899-950][inputs] · [AT build.py:39-69][build] · [AT early_store.py:125-166][early-store] · [AT follower.py:46-84,215-228][follower]
-- pi `pg_stat_statements` 관측은 2026-12-11 01:30:31Z부터 12-15 01:57:44Z까지, 필터에 맞는 총 실행 시간 상위 60개다. scoring의 SQL 모양과 일치하는 **한 정규화 변형**에서 US 일봉은 28회·총 231.2초·292,510행, crypto 일봉은 236회·총 268.7초·3,325,138행이었다. 별도 US 변형은 19회·142.0초다. 종목 수에 따른 다른 SQL 변형, 다른 호출자, 실행 실패나 롤백을 배제할 수 없으므로 이 숫자는 전체 scoring 비용이나 커밋된 회차 수가 아니다. 같은 자료의 momentum 조회 155회·1,927.1초도 있으나 cache 효과에 포함하지 않는다. [관측 원문](hk:doc/evidence/2026-12-15/hk8973-pg-stat-statements) · [AT inputs.py:62-70,328-351][input-sql]
-- 별도 집계는 시작점은 같고 종료가 약 12-15 02:10Z다. 저장 회차는 KR `change=88, schedule=9`, US `49, 8`, Upbit `191, 45`, Binance `0, 49`; 시도 표도 같은 건수로 모두 `stored`였다. 주말과 12-14 pi 장애가 섞여 정상 일평균은 아니다. 이 집계와 위 SQL 통계의 종료 시각은 다르며, `pg_stat_statements`의 INSERT 호출 수를 커밋 수로 대체하지 않는다. [시장별 집계](hk:doc/evidence/2026-12-15/hk8973-scoring-run-counts)
+- pi `pg_stat_statements` 관측은 2026-12-11 01:30:31Z부터 12-15 01:57:44Z까지, 필터에 맞는 총 실행 시간 상위 60개다. scoring의 SQL 모양과 일치하는 **한 정규화 변형**에서 US 일봉은 28회·총 231.2초·292,510행, crypto 일봉은 236회·총 268.7초·3,325,138행이었다. 별도 US 변형은 19회·142.0초다. 종목 수에 따른 다른 SQL 변형, 다른 호출자, 실행 실패나 롤백을 배제할 수 없으므로 이 숫자는 전체 scoring 비용이나 커밋된 회차 수가 아니다. 같은 자료의 momentum 조회 155회·1,927.1초도 있으나 cache 효과에 포함하지 않는다. 관측 원문 `hk:doc/evidence/2026-12-15/hk8973-pg-stat-statements` · [AT inputs.py:62-70,328-351][input-sql]
+- 별도 집계는 시작점은 같고 종료가 약 12-15 02:10Z다. 저장 회차는 KR `change=88, schedule=9`, US `49, 8`, Upbit `191, 45`, Binance `0, 49`; 시도 표도 같은 건수로 모두 `stored`였다. 주말과 12-14 pi 장애가 섞여 정상 일평균은 아니다. 이 집계와 위 SQL 통계의 종료 시각은 다르며, `pg_stat_statements`의 INSERT 호출 수를 커밋 수로 대체하지 않는다. 시장별 집계 `hk:doc/evidence/2026-12-15/hk8973-scoring-run-counts`.
 
 ## 1. 계산과 소유 경계
 
@@ -77,7 +77,7 @@ adapter의 비가격·계좌/plan 입력은 AT의 기존 권한으로 읽으며 
 
 ## 6. 티켓 분해와 선행 관계
 
-**선택.** 아래 각 행은 별도 PR의 제안이며, 선행 PR이 merge된 뒤 다음 brief를 그 기준으로 쓴다. `A → B`는 A가 B를 막는다는 뜻이다. 다른 이전 작업을 포함한 후보 점수 최종 순서와 병행 비교는 [운영 결정](hk:doc/decision/2026-12-14/at-signals-screeners-to-barlab)을 따른다.
+**선택.** 아래 각 행은 별도 PR의 제안이며, 선행 PR이 merge된 뒤 다음 brief를 그 기준으로 쓴다. `A → B`는 A가 B를 막는다는 뜻이다. 다른 이전 작업을 포함한 후보 점수 최종 순서와 병행 비교는 운영 결정 `hk:doc/decision/2026-12-14/at-signals-screeners-to-barlab`을 따른다.
 
 | ID | 저장소 · 한 PR의 결과 | grade · tier | 선행 차단 |
 |---|---|---|---|

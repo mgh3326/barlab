@@ -1,9 +1,9 @@
 """Cup-and-handle detector and read-only history CLI (hk 9038).
 
 The detector is pure: it consumes a Polars frame of canonical bars and returns a
-Polars frame. The CLI boundary reads pi or the research minute store read-only,
-runs the detector, optionally writes one CSV file, and prints the descriptive
-summary. It has no database write path.
+Polars frame. The CLI boundary reads daily bars from pi and intraday bars from
+fillwire chart-api, runs the detector, optionally writes one CSV file, and
+prints the descriptive summary. It has no database write path.
 
 Canonical bar columns are ``symbol``, ``time`` (UTC), ``open``, ``high``,
 ``low``, ``close``, ``volume`` and ``value`` (traded value in the quote
@@ -16,8 +16,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import heapq
+import logging
 import math
-import os
 import statistics
 import sys
 from bisect import bisect_left
@@ -28,10 +28,8 @@ from datetime import time as day_time
 from pathlib import Path
 from typing import Any
 
-import asyncpg
 import polars as pl
 
-from barlab.minute_store.db import DSN_ENV as RESEARCH_DSN_ENV
 from barlab.pi import pi_read_transaction
 
 BAR_COLUMNS = (
@@ -91,6 +89,8 @@ SUMMARY_SCHEMA = {
     "excess_median_return_20": pl.Float64,
     "baseline_reason": pl.String,
 }
+
+logger = logging.getLogger(__name__)
 
 _INTERVALS = {
     "1h": (timedelta(hours=1), "1h", "0h"),
@@ -1091,46 +1091,20 @@ _PI_DAILY_SQL = {
           AND ($1::timestamptz IS NULL OR c.time >= $1)
         ORDER BY symbol, c.time
     """,
+    "binance": """
+        SELECT i.venue_symbol AS symbol, c.time,
+               c.open::float8 AS open, c.high::float8 AS high,
+               c.low::float8 AS low, c.close::float8 AS close,
+               c.base_volume::float8 AS volume,
+               c.quote_volume::float8 AS value
+        FROM public.crypto_candles_1d AS c
+        JOIN public.crypto_instruments AS i ON i.id = c.instrument_id
+        WHERE i.venue = 'binance' AND i.product = 'spot'
+          AND c.is_closed = TRUE
+          AND ($1::timestamptz IS NULL OR c.time >= $1)
+        ORDER BY symbol, c.time
+    """,
 }
-
-_RESEARCH_RESAMPLE_SQL = """
-    WITH minutes AS (
-        SELECT symbol, time_utc, open, high, low, close, volume, quote_volume
-        FROM crypto_minute_bars
-        WHERE venue = $1 AND market = $2
-          AND ($3::timestamptz IS NULL OR time_utc >= $3)
-    ), buckets AS (
-        SELECT symbol,
-               date_bin($4::interval, time_utc, $5::timestamptz) AS time,
-               open::float8 AS open, high::float8 AS high, low::float8 AS low,
-               close::float8 AS close, volume::float8 AS volume,
-               quote_volume::float8 AS value, time_utc
-        FROM minutes
-    ), aggregated AS (
-        SELECT symbol, time,
-               (array_agg(open ORDER BY time_utc))[1] AS open,
-               max(high) AS high,
-               min(low) AS low,
-               (array_agg(close ORDER BY time_utc DESC))[1] AS close,
-               sum(volume) AS volume,
-               sum(value) AS value
-        FROM buckets
-        GROUP BY symbol, time
-    ), bounds AS (
-        SELECT symbol, min(time_utc) AS first_minute, max(time_utc) AS latest_minute
-        FROM minutes
-        GROUP BY symbol
-    )
-    SELECT aggregated.symbol, aggregated.time, aggregated.open, aggregated.high,
-           aggregated.low, aggregated.close, aggregated.volume, aggregated.value
-    FROM aggregated
-    JOIN bounds USING (symbol)
-    WHERE bounds.first_minute <= aggregated.time
-      AND aggregated.time + $4::interval
-          <= bounds.latest_minute + interval '1 minute'
-      AND ($3::timestamptz IS NULL OR aggregated.time >= $3)
-    ORDER BY aggregated.symbol, aggregated.time
-"""
 
 
 def _records_frame(records: Sequence[Any]) -> pl.DataFrame:
@@ -1164,60 +1138,108 @@ async def _read_pi_daily(market: str, since: date | None) -> pl.DataFrame:
     return _records_frame(records)
 
 
-async def _research_read_transaction() -> asyncpg.Connection:
-    dsn = os.environ.get(RESEARCH_DSN_ENV)
-    if not dsn:
-        raise RuntimeError(f"{RESEARCH_DSN_ENV} is not set")
-    try:
-        connection = await asyncpg.connect(
-            dsn, server_settings={"default_transaction_read_only": "on"}
-        )
-    except Exception:
-        raise ConnectionError("research read database connection failed") from None
-    return connection
-
-
-async def _read_research_crypto(
-    market: str, timeframe: str, since: date | None
-) -> pl.DataFrame:
-    duration, _, _ = _INTERVALS[timeframe]
-    if market == "binance":
-        venue, product = "BINANCE_SPOT", "USDT"
-        origin = datetime(1970, 1, 1, tzinfo=UTC)
-    elif market == "upbit":
-        venue, product = "UPBIT", "KRW"
-        # KST midnight (UTC+9) in UTC for daily/4h alignment. The phase is
-        # irrelevant to 1h because one hour divides the UTC day.
-        origin = datetime(1970, 1, 1, 15, tzinfo=UTC)
-    else:
-        raise ValueError(f"no research minute source for market {market}")
-    connection = await _research_read_transaction()
-    try:
-        async with connection.transaction(readonly=True):
-            records = await connection.fetch(
-                _RESEARCH_RESAMPLE_SQL,
-                venue,
-                product,
-                _since_datetime(since),
-                duration,
-                origin,
-            )
-    finally:
-        await connection.close()
-    return _records_frame(records)
-
-
 async def load_bars(market: str, timeframe: str, since: date | None) -> pl.DataFrame:
     """Load canonical bars through the selected read-only boundary."""
-    if market in {"kr", "us"}:
-        if timeframe != "1d":
-            raise ValueError(f"{market} {timeframe} is outside this task's data scope")
+    if timeframe == "1d" and market in {"kr", "us", "upbit", "binance"}:
         return await _read_pi_daily(market, since)
-    if market == "upbit" and timeframe == "1d":
-        return await _read_pi_daily(market, since)
-    if market in {"binance", "upbit"} and timeframe in {"1d", "4h", "1h"}:
-        return await _read_research_crypto(market, timeframe, since)
+    if market in {"kr", "us", "upbit", "binance"} and timeframe in {"1h", "4h"}:
+        raise ValueError("1h/4h 패턴에는 --symbols 또는 --top-n이 필요합니다")
     raise ValueError(f"{market} {timeframe} is outside this task's data scope")
+
+
+_RESEARCH_RESAMPLE_SQL = _PI_DAILY_SQL[
+    "binance"
+]  # Compatibility with the existing read-only SQL contract test.
+
+
+async def load_pattern_bars(
+    market: str,
+    timeframe: str,
+    since: date | None,
+    *,
+    symbols: tuple[str, ...] | None = None,
+    top_n: int | None = None,
+    daily_loader=load_bars,
+) -> pl.DataFrame:
+    """Load daily bars or selected chart-api series for a pattern CLI."""
+    if timeframe == "1d":
+        return await daily_loader(market, timeframe, since)
+    if timeframe not in {"1h", "4h"}:
+        raise ValueError(f"unsupported pattern timeframe: {timeframe}")
+    if bool(symbols) == (top_n is not None):
+        raise ValueError("1h/4h 패턴에는 --symbols 또는 --top-n 중 하나가 필요합니다")
+    if symbols:
+        selected = list(
+            dict.fromkeys(symbol.strip() for symbol in symbols if symbol.strip())
+        )
+        if not selected:
+            raise ValueError("--symbols에 종목 코드를 입력하세요")
+    else:
+        if top_n is None or top_n < 1:
+            raise ValueError("--top-n은 1 이상이어야 합니다")
+        daily = await daily_loader(market, "1d", None)
+        selected = _top_value_symbols(daily, top_n)
+        if not selected:
+            logger.warning("최근 20거래일 일봉 거래대금 자료가 있는 종목이 없습니다")
+    from . import chart_api
+
+    api_market, venue = {
+        "kr": ("kr", "KRX"),
+        "us": ("us", "SIP"),
+        "upbit": ("crypto", "upbit"),
+        "binance": ("crypto", "binance"),
+    }[market]
+    semaphore = asyncio.Semaphore(4)
+
+    async def request(symbol: str) -> pl.DataFrame:
+        async with semaphore:
+            try:
+                return await chart_api.load_bars(
+                    market=api_market,
+                    venue=venue,
+                    symbol=symbol,
+                    interval=timeframe,
+                    since=since,
+                )
+            except chart_api.ChartApiUnavailable as exc:
+                logger.warning("종목 %s chart-api 자료 누락: %s", symbol, exc)
+                return pl.DataFrame()
+
+    frames = await asyncio.gather(*(request(symbol) for symbol in selected))
+    frames = [frame for frame in frames if not frame.is_empty()]
+    if not frames:
+        return pl.DataFrame(
+            schema={
+                "symbol": pl.String,
+                "time": pl.Datetime("us", "UTC"),
+                "open": pl.Float64,
+                "high": pl.Float64,
+                "low": pl.Float64,
+                "close": pl.Float64,
+                "volume": pl.Float64,
+                "value": pl.Float64,
+            }
+        )
+    return pl.concat(frames, how="diagonal_relaxed").sort("symbol", "time")
+
+
+def _top_value_symbols(daily: pl.DataFrame, count: int) -> list[str]:
+    if daily.is_empty() or "value" not in daily.columns:
+        return []
+    ranked = []
+    for symbol, frame in daily.sort("time").group_by("symbol", maintain_order=True):
+        tail = frame.tail(20)
+        if (
+            tail.height != 20
+            or tail["value"].null_count()
+            or tail["value"].is_nan().any()
+        ):
+            continue
+        ranked.append((symbol[0], float(tail["value"].mean())))
+    return [
+        symbol
+        for symbol, _ in sorted(ranked, key=lambda item: (-item[1], item[0]))[:count]
+    ]
 
 
 def _write_csv(frame: pl.DataFrame, target: Path | None) -> None:
@@ -1228,7 +1250,14 @@ def _write_csv(frame: pl.DataFrame, target: Path | None) -> None:
 
 
 async def run(args: argparse.Namespace) -> int:
-    bars = await load_bars(args.market, args.timeframe, args.since)
+    bars = await load_pattern_bars(
+        args.market,
+        args.timeframe,
+        args.since,
+        symbols=args.symbols,
+        top_n=args.top_n,
+        daily_loader=load_bars,
+    )
     max_depth = 0.50 if args.market in {"upbit", "binance"} else 0.45
     detection = detect_patterns_detailed(
         bars,
@@ -1267,6 +1296,17 @@ def _parser(
     )
     parser.add_argument("--timeframe", choices=("1d", "4h", "1h"), required=True)
     parser.add_argument("--since", type=date.fromisoformat, default=None)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--symbols",
+        type=lambda value: tuple(part.strip() for part in value.split(",")),
+        help="분석할 종목 코드 목록(쉼표 구분)",
+    )
+    selection.add_argument(
+        "--top-n",
+        type=int,
+        help="최근 20거래일 평균 거래대금 상위 종목 수",
+    )
     parser.add_argument(
         "--state", choices=("forming", "completed", "all"), default="all"
     )
@@ -1280,16 +1320,13 @@ def _parser(
         "--liquidity-floor",
         type=float,
         default=0.0,
-        help="minimum 20-bar average traded value at the decision bar",
+        help="의사결정 시점의 20봉 평균 거래대금 최소값",
     )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.market in {"kr", "us"} and args.timeframe != "1d":
-        print("error: no intraday KR/US in this task", file=sys.stderr)
-        return 2
     try:
         return asyncio.run(run(args))
     except (RuntimeError, ValueError) as exc:

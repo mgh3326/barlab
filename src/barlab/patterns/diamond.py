@@ -24,6 +24,7 @@ from .cup_handle import (
     _symbol_series,
     _write_csv,
     load_bars,
+    load_pattern_bars,
 )
 
 _WINDOW = 20
@@ -384,7 +385,14 @@ def summarize_patterns(
 
 
 async def run(args: argparse.Namespace) -> int:
-    bars = await load_bars(args.market, args.timeframe, args.since)
+    bars = await load_pattern_bars(
+        args.market,
+        args.timeframe,
+        args.since,
+        symbols=args.symbols,
+        top_n=args.top_n,
+        daily_loader=load_bars,
+    )
     detection = detect_patterns_detailed(
         bars,
         timeframe=args.timeframe,

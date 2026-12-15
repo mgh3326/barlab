@@ -1,7 +1,7 @@
 # 미등록 스케줄 복사본. 매일 캔들 동기화가 끝난 뒤 KR 1d 패턴을 기록한다.
 description: "KR daily chart patterns (desktop barlab)"
 schedule:
-  - "CRON_TZ=Asia/Seoul 0 8 * * 1-5"
+  - "CRON_TZ=Asia/Seoul 20 7 * * 2-6"
 max_active_runs: 1
 hist_retention_days: 30
 worker_selector:

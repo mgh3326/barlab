@@ -99,27 +99,33 @@ def _venue(market: str) -> str:
 def _mapped_kind(module: str, row: dict[str, Any]) -> tuple[str, str] | None:
     kind = row.get("kind")
     direction = row.get("direction")
+    mapped_direction = {"bullish": "up", "bearish": "down"}.get(direction)
     if module == "cup_handle":
         return "cup_handle", "up"
     if module == "diamond":
-        return ("diamond_top" if kind == "top" else "diamond_bottom"), (
-            "down" if kind == "top" else "up"
-        )
+        if kind not in {"top", "bottom"} or mapped_direction is None:
+            return None
+        return ("diamond_top" if kind == "top" else "diamond_bottom"), mapped_direction
     if module == "head_shoulders":
-        return ("head_shoulders" if kind == "top" else "inverse_head_shoulders"), (
-            "down" if kind == "top" else "up"
+        if kind not in {"top", "bottom"} or mapped_direction is None:
+            return None
+        return (
+            "head_shoulders" if kind == "top" else "inverse_head_shoulders",
+            mapped_direction,
         )
     if module == "consolidation":
         aliases = {"symmetrical_triangle": "symmetric_triangle"}
         mapped = aliases.get(kind, kind)
-        if direction in {"bullish", "bearish"}:
-            return mapped, "up" if direction == "bullish" else "down"
+        if mapped_direction is not None:
+            return mapped, mapped_direction
         bias = row.get("bias")
-        # Neutral formations remain stored as squeezes with a stable direction.
+        # The schema requires a direction even for an unbiased forming pattern.
         return mapped, "up" if bias != "bearish" else "down"
     if module == "flag_pennant":
+        if kind not in {"flag", "pennant"} or mapped_direction is None:
+            return None
         mapped = ("bull" if direction == "bullish" else "bear") + "_" + kind
-        return mapped, "up" if direction == "bullish" else "down"
+        return mapped, mapped_direction
     return None
 
 
@@ -143,57 +149,78 @@ def _start_at(module: str, row: dict[str, Any]) -> datetime:
     return min(candidates)
 
 
+def _stop_variants(
+    module: str, row: dict[str, Any]
+) -> dict[str, dict[str, Any] | None]:
+    fields = {
+        "diamond": (
+            ("apex_stop", "target_before_apex_stop", None),
+            ("swing_stop", "target_before_swing_stop", None),
+        ),
+        "consolidation": (
+            ("line_stop", "target_before_line_stop", "line_reward_risk"),
+            ("swing_stop", "target_before_swing_stop", "swing_reward_risk"),
+        ),
+        "head_shoulders": (
+            ("head_stop", "target_before_head_stop", "head_reward_risk"),
+            ("shoulder_stop", "target_before_shoulder_stop", "shoulder_reward_risk"),
+        ),
+        "flag_pennant": (
+            ("opposite_stop", "target_before_opposite_stop", "reward_risk_opposite"),
+            ("midpoint_stop", "target_before_midpoint_stop", "reward_risk_midpoint"),
+        ),
+    }
+    variants: dict[str, dict[str, Any] | None] = {"tight": None, "wide": None}
+    if module not in fields:
+        return variants
+    entry = row.get("breakout_close")
+    direction = {"bullish": 1, "bearish": -1}.get(row.get("direction"))
+    if entry is None or direction is None:
+        return variants
+
+    candidates = []
+    for stop_name, outcome_name, rr_name in fields[module]:
+        stop = row.get(stop_name)
+        if stop is None:
+            continue
+        risk = direction * (entry - stop)
+        if risk <= 0:
+            continue
+        rr = row.get(rr_name) if rr_name else None
+        target = row.get("target")
+        reward = direction * (target - entry) if target is not None else None
+        if rr is None and reward is not None:
+            rr = reward / risk if reward > 0 else None
+        if rr is not None and rr <= 0:
+            rr = None
+        outcome = row.get(outcome_name)
+        candidates.append(
+            {
+                "stop": stop,
+                "risk": risk,
+                "hit": None if outcome is None else float(bool(outcome)),
+                "rr": rr,
+            }
+        )
+    candidates.sort(key=lambda candidate: candidate["risk"])
+    if candidates:
+        variants["tight"] = candidates[0]
+    if len(candidates) > 1:
+        variants["wide"] = candidates[-1]
+    return variants
+
+
 def _stops_and_rr(
     module: str, row: dict[str, Any]
 ) -> tuple[float | None, float | None, float | None, float | None]:
-    pairs = {
-        "diamond": ("apex_stop", "swing_stop", None, None),
-        "consolidation": (
-            "line_stop",
-            "swing_stop",
-            "line_reward_risk",
-            "swing_reward_risk",
-        ),
-        "head_shoulders": (
-            "head_stop",
-            "shoulder_stop",
-            "head_reward_risk",
-            "shoulder_reward_risk",
-        ),
-        "flag_pennant": (
-            "opposite_stop",
-            "midpoint_stop",
-            "reward_risk_opposite",
-            "reward_risk_midpoint",
-        ),
-    }
-    if module == "cup_handle":
-        return None, None, None, None
-    tight_name, wide_name, tight_rr, wide_rr = pairs[module]
-    a, b = row.get(tight_name), row.get(wide_name)
-    direction = row.get("direction")
-    entry = row.get("breakout_close")
-    if module == "consolidation" and direction is None:
-        direction = row.get("bias")
-    if direction == "bearish":
-        tight, wide = (a, b) if a is None or b is None or a <= b else (b, a)
-    else:
-        tight, wide = (a, b) if a is None or b is None or a >= b else (b, a)
-    rr_a = row.get(tight_rr) if tight_rr else None
-    rr_b = row.get(wide_rr) if wide_rr else None
-    if module == "diamond" and entry is not None and row.get("target") is not None:
-        reward = abs(row["target"] - entry)
-        rr_a = reward / abs(entry - a) if a is not None and entry != a else None
-        rr_b = reward / abs(entry - b) if b is not None and entry != b else None
-    if direction == "bearish":
-        rr_tight, rr_wide = (
-            (rr_a, rr_b) if a is None or b is None or a <= b else (rr_b, rr_a)
-        )
-    else:
-        rr_tight, rr_wide = (
-            (rr_a, rr_b) if a is None or b is None or a >= b else (rr_b, rr_a)
-        )
-    return tight, wide, rr_tight, rr_wide
+    variants = _stop_variants(module, row)
+    tight, wide = variants["tight"], variants["wide"]
+    return (
+        tight["stop"] if tight else None,
+        wide["stop"] if wide else None,
+        tight["rr"] if tight else None,
+        wide["rr"] if wide else None,
+    )
 
 
 def _anchors(module: str, row: dict[str, Any]) -> dict[str, Any]:
@@ -220,6 +247,39 @@ def _bars_since(
     return len(times) - 1 - indices[-1]
 
 
+def _is_squeeze(row: dict[str, Any], bars: pl.DataFrame) -> bool:
+    initial_height = row.get("height")
+    upper = row.get("upper_at_decision")
+    lower = row.get("lower_at_decision")
+    if initial_height is None or initial_height <= 0 or upper is None or lower is None:
+        return False
+    remaining_height = upper - lower
+    if remaining_height < 0 or 1 - remaining_height / initial_height <= 0.75:
+        return False
+    close_row = bars.filter(
+        (pl.col("symbol") == row["symbol"]) & (pl.col("time") == row["decision_date"])
+    )
+    if close_row.is_empty():
+        return False
+    close = close_row.get_column("close")[0]
+    return any(
+        boundary > 0 and abs(close - boundary) / boundary <= 0.02
+        for boundary in (upper, lower)
+    )
+
+
+def _add_cup_baselines(rows: list[dict[str, Any]], bars: pl.DataFrame) -> None:
+    series = cup_handle._symbol_series(bars, need_values=False)
+    for row in rows:
+        if row.get("state") == "completed" and row.get("forward_return_20") is not None:
+            row["baseline_return_20"] = cup_handle._baseline_return_20(
+                series,
+                row["breakout_date"],
+                liquidity_window=20,
+                min_average_value=0.0,
+            )
+
+
 def _event(
     module: str, row: dict[str, Any], bars: pl.DataFrame, *, market: str, timeframe: str
 ) -> dict[str, Any] | None:
@@ -229,7 +289,11 @@ def _event(
     kind, direction = mapped
     state = row.get("state")
     if state == "forming":
-        event_state = "squeeze" if module == "consolidation" else "forming"
+        event_state = (
+            "squeeze"
+            if module == "consolidation" and _is_squeeze(row, bars)
+            else "forming"
+        )
         breakout_at = None
     elif state == "completed":
         breakout_at = row.get("breakout_date")
@@ -285,6 +349,21 @@ def detect(
                 max_cup_depth=0.50 if market in {"upbit", "binance"} else 0.45,
             )
             patterns = run.patterns
+            module_rows = [dict(row) for row in patterns.iter_rows(named=True)]
+            _add_cup_baselines(module_rows, run.bars)
+            detections.extend({"module": name, "row": row} for row in module_rows)
+            counts[name] = patterns.height
+            events.extend(
+                event
+                for row in patterns.iter_rows(named=True)
+                if (
+                    event := _event(
+                        name, row, run.bars, market=market, timeframe=timeframe
+                    )
+                )
+                is not None
+            )
+            continue
         elif module is flag_pennant:
             run = module.detect_patterns_detailed(bars, timeframe=timeframe)
             patterns = run.patterns
@@ -326,20 +405,29 @@ def _stat_rows(
             converted = []
             for row in rows:
                 module = row.pop("module")
-                tight, wide, rr_tight, rr_wide = _stops_and_rr(module, row)
+                variants = _stop_variants(module, row)
                 entry = row.get("breakout_close")
                 bps = COST_BPS[market]
+                tight, wide = variants["tight"], variants["wide"]
                 converted.append(
                     {
                         "row": row,
                         "positive": row.get("forward_return_20"),
                         "baseline": row.get("baseline_return_20"),
-                        "hit_tight": _hit_value(module, row, "tight"),
-                        "hit_wide": _hit_value(module, row, "wide"),
-                        "rr_tight": rr_tight,
-                        "rr_wide": rr_wide,
-                        "cost_tight": _cost_r(bps, entry, tight),
-                        "cost_wide": _cost_r(bps, entry, wide),
+                        "hit_tight": tight["hit"] if tight else None,
+                        "rr_tight": tight["rr"] if tight else None,
+                        "hit_wide": wide["hit"] if wide else None,
+                        "rr_wide": wide["rr"] if wide else None,
+                        "cost_tight": _cost_r(
+                            bps,
+                            entry,
+                            tight["risk"] if tight else None,
+                        ),
+                        "cost_wide": _cost_r(
+                            bps,
+                            entry,
+                            wide["risk"] if wide else None,
+                        ),
                     }
                 )
 
@@ -407,50 +495,10 @@ def _stat_rows(
     return result
 
 
-def _hit_value(module: str, row: dict[str, Any], width: str) -> float | None:
-    fields = {
-        "diamond": (
-            "apex_stop",
-            "target_before_apex_stop",
-            "swing_stop",
-            "target_before_swing_stop",
-        ),
-        "consolidation": (
-            "line_stop",
-            "target_before_line_stop",
-            "swing_stop",
-            "target_before_swing_stop",
-        ),
-        "head_shoulders": (
-            "head_stop",
-            "target_before_head_stop",
-            "shoulder_stop",
-            "target_before_shoulder_stop",
-        ),
-        "flag_pennant": (
-            "opposite_stop",
-            "target_before_opposite_stop",
-            "midpoint_stop",
-            "target_before_midpoint_stop",
-        ),
-    }
-    if module not in fields:
+def _cost_r(bps: int, entry: float | None, risk: float | None) -> float | None:
+    if entry is None or risk is None or entry <= 0 or risk <= 0:
         return None
-    stop_a, outcome_a, stop_b, outcome_b = fields[module]
-    entry = row.get("breakout_close")
-    a, b = row.get(stop_a), row.get(stop_b)
-    if entry is not None and a is not None and b is not None:
-        index = 0 if (abs(entry - a) <= abs(entry - b)) == (width == "tight") else 1
-    else:
-        index = 0 if width == "tight" else 1
-    value = row.get((outcome_a, outcome_b)[index])
-    return None if value is None else float(bool(value))
-
-
-def _cost_r(bps: int, entry: float | None, stop: float | None) -> float | None:
-    if entry is None or stop is None or entry <= 0 or entry == stop:
-        return None
-    return (bps / 10000) * entry / abs(entry - stop)
+    return (bps / 10000) * entry / risk
 
 
 async def write(

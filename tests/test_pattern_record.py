@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import polars as pl
 import pytest
@@ -137,6 +138,91 @@ def test_kind_and_direction_mapping_covers_each_detector() -> None:
     )
     for module, row, expected in cases:
         assert record._mapped_kind(module, row) == expected
+
+
+def test_diamond_breakout_direction_is_independent_from_prior_trend_kind() -> None:
+    row = {"kind": "top", "direction": "bullish"}
+    assert record._mapped_kind("diamond", row) == ("diamond_top", "up")
+
+
+def test_consolidation_squeeze_requires_convergence_and_boundary_proximity() -> None:
+    bars = _bars()
+    decision = bars.get_column("time")[-1]
+    row = {
+        "symbol": "ABC",
+        "kind": "rectangle",
+        "state": "forming",
+        "decision_date": decision,
+        "start_date": bars.get_column("time")[0],
+        "height": 10.0,
+        "upper_at_start": 110.0,
+        "lower_at_start": 100.0,
+        "upper_at_decision": 110.0,
+        "lower_at_decision": 100.0,
+    }
+
+    ordinary = record._event("consolidation", row, bars, market="kr", timeframe="1d")
+    squeeze_row = row | {"upper_at_decision": 102.0, "lower_at_decision": 100.0}
+    squeeze = record._event(
+        "consolidation", squeeze_row, bars, market="kr", timeframe="1d"
+    )
+
+    assert ordinary is not None and ordinary["state"] == "forming"
+    assert squeeze is not None and squeeze["state"] == "squeeze"
+
+
+def test_cup_baseline_uses_same_date_market_average() -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    times = [start + timedelta(days=index) for index in range(21)]
+    bars = pl.DataFrame(
+        {
+            "symbol": ["UP"] * 21 + ["DOWN"] * 21,
+            "time": times + times,
+            "open": [100.0] * 42,
+            "high": [111.0] * 21 + [101.0] * 21,
+            "low": [99.0] * 42,
+            "close": [100.0] * 20 + [110.0] + [100.0] * 20 + [90.0],
+            "volume": [1.0] * 42,
+            "value": [100.0] * 42,
+        }
+    )
+    rows = [
+        {
+            "state": "completed",
+            "breakout_date": start,
+            "forward_return_20": 0.1,
+        }
+    ]
+
+    record._add_cup_baselines(rows, bars)
+
+    assert rows[0]["baseline_return_20"] == pytest.approx(0.0)
+
+
+def test_wrong_side_consolidation_stop_is_excluded_from_risk_variants() -> None:
+    row = {
+        "direction": "bullish",
+        "breakout_close": 100.0,
+        "target": 110.0,
+        "line_stop": 95.0,
+        "swing_stop": 110.0,
+        "line_reward_risk": 2.0,
+        "swing_reward_risk": None,
+        "target_before_line_stop": True,
+        "target_before_swing_stop": False,
+    }
+
+    variants = record._stop_variants("consolidation", row)
+
+    assert variants["tight"] == {"stop": 95.0, "risk": 5.0, "hit": 1.0, "rr": 2.0}
+    assert variants["wide"] is None
+
+
+def test_daily_dagu_runs_after_tuesday_to_saturday_settlement() -> None:
+    config = Path(
+        "deploy/dagu/barlab-chart-patterns/barlab-chart-patterns-1d.yaml"
+    ).read_text()
+    assert '"CRON_TZ=Asia/Seoul 20 7 * * 2-6"' in config
 
 
 class _Transaction:

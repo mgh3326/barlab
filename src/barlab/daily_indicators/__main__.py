@@ -31,7 +31,7 @@ async def run(
             inserted = await insert_rows(writer, plan_rows(market, raw, windows, keys))
         result = {"inserted": inserted}
     else:
-        async with pi_read_transaction() as reader:
+        async with pi_read_transaction(isolation="repeatable_read") as reader:
             raw = await read_bars(reader, market, start, days[-1])
             if compare:
                 stored = await latest_rows(reader, market, days)

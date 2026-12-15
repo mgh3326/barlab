@@ -23,7 +23,7 @@ def test_pi_uses_only_read_dsn_and_readonly_transaction(monkeypatch):
     connect.assert_awaited_once_with(
         "synthetic-reader", server_settings={"default_transaction_read_only": "on"}
     )
-    conn.transaction.assert_called_once_with(readonly=True)
+    conn.transaction.assert_called_once_with(readonly=True, isolation=None)
     conn.transaction.return_value.__aexit__.assert_awaited_once()
     conn.close.assert_awaited_once()
     conn.execute.assert_not_called()

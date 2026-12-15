@@ -2,6 +2,7 @@ import json
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 
 import polars as pl
@@ -130,7 +131,10 @@ def golden(market):
 def test_at_golden_rows(market):
     expected = golden(market)
     windows = input_windows(market, [DAY])
-    assert [day.isoformat() for day in windows[DAY]] == expected["sessions"]
+    session_array = json.dumps([day.isoformat() for day in windows[DAY]])
+    assert (
+        sha256(session_array.encode()).hexdigest() == expected["session_array_sha256"]
+    )
     raw = raw_frame(fixture_rows(market, windows[DAY], CASES[market]))
     actual = list(plan_rows(market, raw, windows))
     assert json.loads(json.dumps(actual, default=str)) == expected["rows"]
@@ -221,11 +225,16 @@ def test_cli_bulk_compare_and_changed_only(monkeypatch, capsys):
     pi = FakePi("us", days, rows)
 
     @asynccontextmanager
-    async def connection():
+    async def reader(*, isolation=None):
+        assert isolation in (None, "repeatable_read")
         yield pi
 
-    monkeypatch.setattr(cli, "pi_read_transaction", connection)
-    monkeypatch.setattr(cli, "pi_write_transaction", connection)
+    @asynccontextmanager
+    async def writer():
+        yield pi
+
+    monkeypatch.setattr(cli, "pi_read_transaction", reader)
+    monkeypatch.setattr(cli, "pi_write_transaction", writer)
     monkeypatch.setattr(
         cli,
         "target_sessions",

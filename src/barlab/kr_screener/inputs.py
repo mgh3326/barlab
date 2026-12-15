@@ -59,7 +59,7 @@ _OFFICIAL_COMPLETENESS = """
     GROUP BY market
 """
 _OFFICIAL = """
-    SELECT symbol, close_price AS price, market_cap, listed_shares AS shares,
+    SELECT symbol, close_price::text AS price, market_cap, listed_shares AS shares,
            trade_value / 100000000 AS amount, volume, first_received_at AS known_at
     FROM public.krx_official_daily
     WHERE session_date = $1 AND first_received_at < $2
@@ -200,10 +200,10 @@ _FINANCIALS = """
 _BARS = """
     WITH version_at_cutoff AS (
         SELECT c.symbol, c.time, c.first_received_at,
-               CASE WHEN c.ingested_at < $3 THEN c.close ELSE r.prev_close END AS close,
-               CASE WHEN c.ingested_at < $3 THEN c.high ELSE r.prev_high END AS high,
-               CASE WHEN c.ingested_at < $3 THEN c.low ELSE r.prev_low END AS low,
-               CASE WHEN c.ingested_at < $3 THEN c.volume ELSE r.prev_volume END AS volume,
+               (CASE WHEN c.ingested_at < $3 THEN c.close ELSE r.prev_close END)::text AS close,
+               (CASE WHEN c.ingested_at < $3 THEN c.high ELSE r.prev_high END)::text AS high,
+               (CASE WHEN c.ingested_at < $3 THEN c.low ELSE r.prev_low END)::text AS low,
+               (CASE WHEN c.ingested_at < $3 THEN c.volume ELSE r.prev_volume END)::text AS volume,
                CASE WHEN c.ingested_at < $3 THEN c.ingested_at ELSE r.prev_ingested_at END AS written_at
         FROM public.kr_candles_1d AS c
         LEFT JOIN LATERAL (
@@ -251,6 +251,8 @@ _FLOW_METRICS = {
     "frgn_net_delta",
     "inst_net_delta",
 }
+
+_OFFICIAL_CLOSE_QUANTUM = Decimal("0.00001")
 _FINANCIAL_METRICS = {
     key
     for key, metric in METRICS.items()
@@ -302,6 +304,24 @@ def _put(values: dict[str, Value], key: str, value: Value | None) -> None:
         values[key] = value
 
 
+def _decimal_value(value: Any) -> Decimal | None:
+    if value is None:
+        return None
+    return Decimal(str(value))
+
+
+def _decimal_bar_records(records: list[asyncpg.Record]) -> list[tuple[Any, ...]]:
+    """Parse the textual NUMERIC values independently before framing bar rows."""
+    numeric_columns = (3, 4, 5, 6)  # high, low, close, volume
+    converted = []
+    for record in records:
+        row = list(record)
+        for index in numeric_columns:
+            row[index] = _decimal_value(row[index])
+        converted.append(tuple(row))
+    return converted
+
+
 async def load_inputs(
     db: asyncpg.Connection,
     day: date,
@@ -341,6 +361,7 @@ async def load_inputs(
         return SessionInputs(day, cutoff, {}, basis, "universe_coverage_unavailable")
 
     universe: dict[str, dict[str, Value]] = {}
+    official_closes: dict[str, Decimal] = {}
     for row in await read("kr_symbol_universe", _UNIVERSE, day, cutoff):
         values: dict[str, Value] = {"country": "KR", "exchange": row["exchange"]}
         _put(values, "sector", row["sector"])
@@ -363,8 +384,17 @@ async def load_inputs(
     if metric_keys & (_OFFICIAL_METRICS | _FINANCIAL_METRICS | _FNGUIDE_METRICS):
         for row in await read("krx_official_daily", _OFFICIAL, day, cutoff, symbols):
             values = universe[row["symbol"]]
+            official_close = _decimal_value(row["price"])
+            if official_close is not None:
+                official_closes[row["symbol"]] = official_close.quantize(
+                    _OFFICIAL_CLOSE_QUANTUM
+                )
             for key in ("price", "market_cap", "shares", "amount"):
-                _put(values, key, row[key])
+                _put(
+                    values,
+                    key,
+                    official_close if key == "price" else row[key],
+                )
         if "market_cap" in metric_keys and not any(
             "market_cap" in item for item in universe.values()
         ):
@@ -383,11 +413,18 @@ async def load_inputs(
         end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=KST)
         # Keep decoded NUMERICs and frame buffers bounded by one symbol batch.
         for batch in batched(symbols, 128):
-            frame = bars_frame(await db.fetch(_BARS, start, end, cutoff, batch))
+            records = await db.fetch(_BARS, start, end, cutoff, batch)
+            frame = bars_frame(_decimal_bar_records(records))
             known, trails = settled_trails(frame, sessions, cutoff)
             record_basis("kr_candles_1d", known)
             for symbol, history in trails.items():
                 observed = universe[symbol]
+                if (
+                    symbol in official_closes
+                    and Decimal(str(history[-1][0])) == official_closes[symbol]
+                ):
+                    history = list(history)
+                    history[-1] = (official_closes[symbol], *history[-1][1:])
                 cap = observed.get("market_cap")
                 for key, value in technical_metrics(
                     history,

@@ -148,4 +148,3 @@ async def write_changed(conn: Any, rows: list[dict[str, Any]]) -> int:
     async with conn.transaction():
         await conn.executemany(upsert_sql(), [_args(row) for row in rows])
     return len(rows)
-

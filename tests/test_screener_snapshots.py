@@ -162,6 +162,25 @@ async def test_missing_bars_use_at_unavailable_ohlcv_reason():
     assert result["missing_reasons"] == {"unavailable OHLCV data": 1}
 
 
+@aio
+async def test_compare_is_read_only_and_reports_payload_differences():
+    raw = bars("AAPL", [100, 101, 102, 103, 104, 105], market="us", volume=10)
+    planned, _ = pipeline.build_snapshots("us", raw, today=DAY)
+    stored = dict(planned[0], latest_close=Decimal("999"))
+    reader = FakeConn(
+        bars_rows=[{"symbol": "AAPL", **row} for row in raw], stored_rows=[stored]
+    )
+    writer = FakeConn()
+
+    result = await run("us", DAY, compare=True, reader=reader, writer=writer)
+
+    assert result["match"] is False
+    assert result["differing"] == 1
+    assert result["differing_examples"][0]["fields"][0]["field"] == "latest_close"
+    assert writer.executions == []
+    assert sum("candles_1d" in sql for sql in reader.calls) == 1
+
+
 def test_upsert_column_set_matches_at_repository():
     sql = store.upsert_sql()
     for column in pipeline.VALUE_COLUMNS:
@@ -170,4 +189,3 @@ def test_upsert_column_set_matches_at_repository():
         assert column not in sql
     assert "computed_at = clock_timestamp()" in sql
     assert "updated_at = clock_timestamp()" in sql
-

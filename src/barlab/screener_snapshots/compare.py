@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -12,6 +13,8 @@ from .pipeline import VALUE_COLUMNS
 def _canon(value: Any) -> Any:
     if isinstance(value, Decimal):
         return Decimal(str(value))
+    if isinstance(value, str) and value[:1] in "[{":
+        return json.loads(value)
     return value
 
 
@@ -58,4 +61,3 @@ def diff_rows(
         "extra_examples": [list(key) for key in extra[:10]],
         "match": not missing and not extra and not differing,
     }
-

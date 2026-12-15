@@ -148,4 +148,3 @@ def add_missing_reasons(
 ) -> dict[str, str]:
     built = {row["symbol"] for row in snapshots}
     return {symbol: "unavailable OHLCV data" for symbol in symbols if symbol not in built}
-

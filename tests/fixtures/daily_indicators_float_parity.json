@@ -1,0 +1,17 @@
+{
+  "FLOAT_A": {
+    "rsi14": "51.71975661584979",
+    "atr14": "6.841903554036531",
+    "input_fingerprint": "783680971ba447f7ba44ca3151437fac2b5a122da4c9994a4d047724945c343b"
+  },
+  "FLOAT_B": {
+    "rsi14": "51.71975661584979",
+    "atr14": "6.841903554036536",
+    "input_fingerprint": "0477a0bfcd2d642e2b76a89db3d5cd80eb5fb40e6a760a3d3e16835cce1d712f"
+  },
+  "FLOAT_C": {
+    "rsi14": "51.7197566158498",
+    "atr14": "6.841903554036534",
+    "input_fingerprint": "d60ea7a3f6dd58e57c52066ac45be76fcc22118080569f23f6adafa062255848"
+  }
+}

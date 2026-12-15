@@ -123,6 +123,33 @@ def raw_frame(rows):
     return pl.DataFrame(list(rows), schema=BAR_SCHEMA, orient="row")
 
 
+def long_float_rows(sessions):
+    """Long, varied OHLCV histories used by the float-arithmetic golden."""
+    for symbol, scale in (("FLOAT_A", 1), ("FLOAT_B", 3), ("FLOAT_C", 7)):
+        for index, day in enumerate(sessions):
+            close = (
+                Decimal("41.237") * scale
+                + Decimal((index * 17 + index * index // 13) % 137) / 10
+                + Decimal(index % 9).scaleb(-3)
+            )
+            opening = close + Decimal((index % 5) - 2) / 20
+            high = max(opening, close) + Decimal("0.31") + Decimal(index % 5) / 100
+            low = min(opening, close) - Decimal("0.27") - Decimal(index % 7) / 100
+            volume = Decimal(12000 + (index * 7919) % 17003)
+            moment = datetime.combine(day, time.min, UTC)
+            received = moment + timedelta(days=1, microseconds=123456)
+            ingested = received + timedelta(microseconds=1)
+            prices = [opening, high, low, close, volume, close * volume]
+            yield (
+                symbol,
+                "NYSE",
+                moment,
+                ingested,
+                received,
+                fragment(moment, prices, ingested, received, None),
+            )
+
+
 def golden(market):
     return json.loads(GOLDEN.read_text())["markets"][market]
 
@@ -138,6 +165,25 @@ def test_at_golden_rows(market):
     raw = raw_frame(fixture_rows(market, windows[DAY], CASES[market]))
     actual = list(plan_rows(market, raw, windows))
     assert json.loads(json.dumps(actual, default=str)) == expected["rows"]
+
+
+def test_long_float_series_match_at_text():
+    windows = input_windows("us", [DAY])
+    sessions = windows[DAY]
+    raw = raw_frame(long_float_rows(sessions))
+    actual = list(plan_rows("us", raw, windows))
+    expected = json.loads(
+        (GOLDEN.parent / "daily_indicators_float_parity.json").read_text()
+    )
+    assert len(sessions) >= 250 and len(actual) == 3
+    assert {
+        row["symbol"]: {
+            "rsi14": str(row["rsi14"]),
+            "atr14": str(row["atr14"]),
+            "input_fingerprint": row["input_fingerprint"],
+        }
+        for row in actual
+    } == expected
 
 
 def test_requested_sessions_honor_early_close_and_kr_midnight():

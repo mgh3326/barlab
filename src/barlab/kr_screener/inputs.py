@@ -302,6 +302,19 @@ def _put(values: dict[str, Value], key: str, value: Value | None) -> None:
         values[key] = value
 
 
+def _decimal_bar_records(records: list[asyncpg.Record]) -> list[tuple[Any, ...]]:
+    """Keep each database NUMERIC value as its own Decimal before framing bars."""
+    numeric_columns = (3, 4, 5, 6)  # high, low, close, volume
+    converted = []
+    for record in records:
+        row = list(record)
+        for index in numeric_columns:
+            if row[index] is not None and not isinstance(row[index], Decimal):
+                row[index] = Decimal(str(row[index]))
+        converted.append(tuple(row))
+    return converted
+
+
 async def load_inputs(
     db: asyncpg.Connection,
     day: date,
@@ -383,7 +396,8 @@ async def load_inputs(
         end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=KST)
         # Keep decoded NUMERICs and frame buffers bounded by one symbol batch.
         for batch in batched(symbols, 128):
-            frame = bars_frame(await db.fetch(_BARS, start, end, cutoff, batch))
+            records = await db.fetch(_BARS, start, end, cutoff, batch)
+            frame = bars_frame(_decimal_bar_records(records))
             known, trails = settled_trails(frame, sessions, cutoff)
             record_basis("kr_candles_1d", known)
             for symbol, history in trails.items():

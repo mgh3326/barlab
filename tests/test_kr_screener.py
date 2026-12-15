@@ -306,13 +306,13 @@ class MixedScaleBarsReader(Reader):
         if statement == inputs._BARS:
             scales = {
                 "000001": {
-                    DAY: Decimal("73200.0"),
-                    PREVIOUS: Decimal("70700"),
-                    date(2026, 12, 10): Decimal("67600.0"),
+                    DAY: "73200.0",
+                    PREVIOUS: "70700",
+                    date(2026, 12, 10): "67600.0",
                 },
                 "000002": {
-                    DAY: Decimal("122.0000000"),
-                    PREVIOUS: Decimal("100.00"),
+                    DAY: "122.0000000",
+                    PREVIOUS: "100.00",
                 },
             }
             return [

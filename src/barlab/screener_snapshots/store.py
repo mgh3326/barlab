@@ -22,12 +22,15 @@ _SNAPSHOT_VALUE_SELECT = ", ".join(VALUE_COLUMNS)
 def bars_sql(market: str) -> str:
     """One active-universe + bounded daily-bars query for a market."""
     universe, candles, partition, partition_value, timezone = _TABLES[market]
-    partition_filter = (
-        f"AND c.{partition} = '{partition_value}'" if partition_value else ""
-    )
+    if market == "us":
+        universe_query = f"SELECT symbol, exchange AS bar_partition FROM public.{universe} WHERE is_active"
+        partition_join = f"u.symbol = c.symbol AND u.bar_partition = c.{partition}"
+    else:
+        universe_query = f"SELECT symbol, '{partition_value}'::text AS bar_partition FROM public.{universe} WHERE is_active"
+        partition_join = f"u.symbol = c.symbol AND u.bar_partition = c.{partition}"
     return f"""
         WITH universe AS (
-            SELECT symbol FROM public.{universe} WHERE is_active
+            {universe_query}
         ), ranked AS (
             SELECT c.symbol, c.time, c.open, c.high, c.low, c.close,
                    c.volume, c.value,
@@ -38,10 +41,9 @@ def bars_sql(market: str) -> str:
                        ORDER BY c.time DESC
                    ) AS same_session_rank
             FROM public.{candles} AS c
-            JOIN universe AS u USING (symbol)
+            JOIN universe AS u ON {partition_join}
             WHERE c.time >= $1 - interval '90 days'
               AND c.time < $1
-              {partition_filter}
         ), daily AS (
             SELECT *, row_number() OVER (
                 PARTITION BY symbol ORDER BY session_date DESC
@@ -61,7 +63,9 @@ def cutoff_timestamp(market: str, day: date) -> datetime:
     return datetime.combine(day + timedelta(days=1), time.min, tzinfo=timezone)
 
 
-async def load_bars(conn: Any, market: str, day: date) -> tuple[list[str], list[dict[str, Any]]]:
+async def load_bars(
+    conn: Any, market: str, day: date
+) -> tuple[list[str], list[dict[str, Any]]]:
     rows = await conn.fetch(bars_sql(market), cutoff_timestamp(market, day))
     symbols = sorted({row["symbol"] for row in rows})
     bars = [dict(row) for row in rows if row["time"] is not None]

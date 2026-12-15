@@ -152,6 +152,9 @@ async def test_one_set_based_bars_query_and_unchanged_rerun_writes_nothing(marke
     assert writer.executions == []
     assert sum("candles_1d" in sql for sql in reader.calls) == 1
     assert "row_number() OVER" in reader.calls[0]
+    if market == "us":
+        assert "exchange AS bar_partition" in reader.calls[0]
+        assert "u.bar_partition = c.exchange" in reader.calls[0]
 
 
 @aio
@@ -185,7 +188,11 @@ def test_upsert_column_set_matches_at_repository():
     sql = store.upsert_sql()
     for column in pipeline.VALUE_COLUMNS:
         assert f"{column} = EXCLUDED.{column}" in sql
-    for column in ("market = EXCLUDED.market", "symbol = EXCLUDED.symbol", "snapshot_date = EXCLUDED.snapshot_date"):
+    for column in (
+        "market = EXCLUDED.market",
+        "symbol = EXCLUDED.symbol",
+        "snapshot_date = EXCLUDED.snapshot_date",
+    ):
         assert column not in sql
     assert "computed_at = clock_timestamp()" in sql
     assert "updated_at = clock_timestamp()" in sql

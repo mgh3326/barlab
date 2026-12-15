@@ -125,7 +125,10 @@ def test_cli_reports_same_period_baseline_and_market_summary(
     top = _bars()
     peer = top.with_columns(
         pl.lit("PEER").alias("symbol"),
-        *(pl.lit(100, dtype=pl.Int64).alias(column) for column in ("open", "high", "low", "close")),
+        *(
+            pl.lit(100, dtype=pl.Int64).alias(column)
+            for column in ("open", "high", "low", "close")
+        ),
     )
 
     async def load_bars(market, timeframe, since):

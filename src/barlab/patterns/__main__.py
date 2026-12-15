@@ -2,8 +2,8 @@ import sys
 
 from .cup_handle import main
 
-if sys.argv[1:2] == ["consolidation"]:
-    from .consolidation import main
+if sys.argv[1:2] == ["flag-pennant"]:
+    from .flag_pennant import main
 
     sys.exit(main(sys.argv[2:]))
 

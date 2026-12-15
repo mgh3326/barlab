@@ -472,8 +472,9 @@ def test_squeeze_is_a_separate_first_capture_and_matures_without_detection() -> 
     assert mature[0]["target_before_tight_stop_rate"] == 0.0
 
 
+@pytest.mark.parametrize("unresolved_signal", ["vol", "rs"])
 def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
-    monkeypatch, capsys
+    monkeypatch, capsys, unresolved_signal
 ):
     import json
     from contextlib import asynccontextmanager
@@ -506,6 +507,7 @@ def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
 
     assert session.weekday() == 4
     signal_run_committed = False
+    unresolved = {}
 
     class Reader:
         async def fetch(self, query, *args):
@@ -516,8 +518,19 @@ def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
             assert args[1] == "v1"
             if not signal_run_committed:
                 return []
+            if unresolved:
+                return [
+                    {
+                        "symbol": None,
+                        "session_date": session,
+                        "signal": None,
+                        "signal_values": None,
+                        "undeterminable": json.dumps(unresolved),
+                    }
+                ]
             return [
                 {
+                    "undeterminable": "{}",
                     "symbol": "ABC",
                     "session_date": session,
                     "signal": "vol",
@@ -529,6 +542,7 @@ def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
                     "session_date": session,
                     "signal": "rs",
                     "stage": "leader",
+                    "undeterminable": "{}",
                     "signal_values": '{"percentile": 89}',
                 },
             ]
@@ -565,6 +579,18 @@ def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
     capsys.readouterr()
 
     signal_run_committed = True
+    unresolved = {unresolved_signal: {"unsettled_bar": ["ABC"]}}
+    assert record.main(args) == 0
+    assert not any(
+        sql == record._INSERT_EVENT
+        and params[5] == "rectangle"
+        and params[7].startswith("broke_")
+        for sql, params in writer.calls
+    )
+    writer.calls.clear()
+    capsys.readouterr()
+
+    unresolved = {}
     assert record.main(args) == 0
 
     written = [(sql, args) for sql, args in writer.calls if sql == record._INSERT_EVENT]
@@ -675,3 +701,50 @@ def test_squeeze_rejects_proximity_only_to_boundary_opposite_its_bias():
         captured=[],
     )
     assert [event["state"] for event in events] == ["forming"]
+
+
+def test_kr_breakout_can_first_publish_after_the_five_bar_window():
+    bars = _signal_bars("ABC", 1, 1.8)
+    row = _consolidation_row(bars, "ABC", 1)
+    detections = [{"module": "consolidation", "row": row}]
+
+    def plan(flags):
+        return record._plan_signals(
+            bars, detections, [], market="kr", timeframe="1d", flags=flags, captured=[]
+        )[0]
+
+    assert plan({}) == []
+    events = plan({row["breakout_date"].date(): {"ABC": {"vol"}}})
+    assert [event["state"] for event in events] == ["broke_up", "retest", "failed"]
+    assert events[0]["breakout_at"] == row["breakout_date"]
+    assert events[0]["anchors"]["confluence"]["kr_vol_surge"] is True
+
+
+def test_unbiased_squeeze_uses_the_near_lower_boundary():
+    bars = _bars()
+    row = {
+        "symbol": "ABC",
+        "kind": "symmetrical_triangle",
+        "state": "forming",
+        "start_date": bars["time"][0],
+        "decision_date": bars["time"][-1],
+        "height": 50.0,
+        "upper_at_decision": 110.0,
+        "lower_at_decision": 99.0,
+    }
+    initial = record._event("consolidation", row, bars, market="kr", timeframe="1d")
+    events, _ = record._plan_signals(
+        bars,
+        [{"module": "consolidation", "row": row}],
+        [initial],
+        market="kr",
+        timeframe="1d",
+        flags={},
+        captured=[],
+    )
+    squeeze = next((event for event in events if event["state"] == "squeeze"), None)
+    assert squeeze is not None
+    assert squeeze["direction"] == "down"
+    assert squeeze["breakout_level"] == 99.0
+    assert squeeze["target"] == 50.0
+    assert squeeze["stop_tight"] == 110.0

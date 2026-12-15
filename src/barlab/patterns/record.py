@@ -88,12 +88,14 @@ ON CONFLICT DO NOTHING
 
 _SELECT_KR_SIGNALS = """
 WITH committed_sessions AS (
-    SELECT DISTINCT session_date
+    SELECT DISTINCT ON (session_date) session_date, undeterminable
     FROM public.kr_signal_runs
     WHERE session_date = ANY($1::date[])
       AND definition_versions->>'vol' = $2 AND definition_versions->>'rs' = $2
+    ORDER BY session_date, id DESC
 )
-SELECT session.session_date, event.symbol, event.signal, event.signal_values
+SELECT session.session_date, session.undeterminable,
+       event.symbol, event.signal, event.signal_values
 FROM committed_sessions AS session
 LEFT JOIN public.kr_signal_events AS event
   ON event.session_date = session.session_date AND event.definition_version = $2
@@ -278,27 +280,35 @@ def _bars_since(
     return len(times) - 1 - indices[-1]
 
 
-def _is_squeeze(row: dict[str, Any], bars: pl.DataFrame, direction: str) -> bool:
+def _squeeze_direction(
+    row: dict[str, Any], bars: pl.DataFrame, direction: str
+) -> str | None:
     initial_height = row.get("height")
     upper = row.get("upper_at_decision")
     lower = row.get("lower_at_decision")
     if initial_height is None or initial_height <= 0 or upper is None or lower is None:
-        return False
+        return None
     remaining_height = upper - lower
     if remaining_height < 0 or 1 - remaining_height / initial_height <= 0.75:
-        return False
+        return None
     close_row = bars.filter(
         (pl.col("symbol") == row["symbol"]) & (pl.col("time") == row["decision_date"])
     )
     if close_row.is_empty():
-        return False
+        return None
     close = close_row.get_column("close")[0]
-    boundary = upper if direction == "up" else lower
-    return (
-        lower <= close <= upper
-        and boundary > 0
-        and abs(close - boundary) / boundary <= 0.02
-    )
+    if not lower <= close <= upper:
+        return None
+    boundaries = {direction: upper if direction == "up" else lower}
+    if row.get("direction") is None and row.get("bias") is None:
+        boundaries = {"up": upper, "down": lower}
+    distances = {
+        side: abs(close - level) / level
+        for side, level in boundaries.items()
+        if level > 0
+    }
+    best = min(distances, key=distances.__getitem__, default=None)
+    return best if best is not None and distances[best] <= 0.02 else None
 
 
 def _add_cup_baselines(rows: list[dict[str, Any]], bars: pl.DataFrame) -> None:
@@ -328,11 +338,13 @@ def _event(
     kind, direction = mapped
     state = row.get("state")
     if state == "forming":
-        event_state = (
-            "squeeze"
-            if module == "consolidation" and _is_squeeze(row, bars, direction)
-            else "forming"
+        squeeze_direction = (
+            _squeeze_direction(row, bars, direction)
+            if module == "consolidation"
+            else None
         )
+        event_state = "squeeze" if squeeze_direction else "forming"
+        direction = squeeze_direction or direction
         breakout_at = None
     elif state == "completed" or (state == "late" and not recent_only):
         breakout_at = row.get("breakout_date")
@@ -666,15 +678,22 @@ def _squeeze_signal(
                 "upper_at_decision": row["upper_boundary"],
                 "lower_at_decision": row["lower_boundary"],
             }
-    if not _is_squeeze(row, bars.frame, event["direction"]):
+    direction = _squeeze_direction(row, bars.frame, event["direction"])
+    if direction is None:
         return None
     close = bars.closes[index]
-    sign = 1 if event["direction"] == "up" else -1
+    sign = 1 if direction == "up" else -1
     upper, lower = row["upper_at_decision"], row["lower_at_decision"]
     boundary, opposite = (upper, lower) if sign > 0 else (lower, upper)
     trade = _trade_levels(close, sign, close + sign * row["height"], opposite)
     return _signal_event(
-        event, "squeeze", row["decision_date"], close, breakout_level=boundary, **trade
+        event,
+        "squeeze",
+        row["decision_date"],
+        close,
+        direction=direction,
+        breakout_level=boundary,
+        **trade,
     )
 
 
@@ -784,7 +803,8 @@ def _session(moment: datetime) -> date:
 
 async def _signal_inputs(
     conn: Any, detections: list[dict[str, Any]], market: str, timeframe: str
-) -> tuple[dict[date, dict[str, set[str]]], list[dict[str, Any]]]:
+) -> tuple[dict[date, dict[str, set[str]]], dict[date, set[str]], list[dict[str, Any]]]:
+    unresolved: dict[date, set[str]] = {}
     flags: dict[date, dict[str, set[str]]] = {}
     sessions = (
         sorted(
@@ -800,7 +820,16 @@ async def _signal_inputs(
     if sessions:
         for row in await conn.fetch(_SELECT_KR_SIGNALS, sessions, VERSION_V1):
             # The left join also returns committed sessions with zero events.
-            symbols = flags.setdefault(row["session_date"], {})
+            session = row["session_date"]
+            symbols = flags.setdefault(session, {})
+            if session not in unresolved:
+                reasons = json.loads(row["undeterminable"])
+                unresolved[session] = {
+                    symbol
+                    for signal in (VOL, RS)
+                    for symbols_for_reason in reasons.get(signal, {}).values()
+                    for symbol in symbols_for_reason
+                }
             if row["symbol"] is None:
                 continue
             if (
@@ -816,7 +845,7 @@ async def _signal_inputs(
         event = dict(raw)
         event["anchors"] = json.loads(event["anchors"])
         captured.append(event)
-    return flags, captured
+    return flags, unresolved, captured
 
 
 def _plan_signals(
@@ -828,7 +857,9 @@ def _plan_signals(
     timeframe: str,
     flags: dict[date, dict[str, set[str]]],
     captured: list[dict[str, Any]],
+    unresolved: dict[date, set[str]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    unresolved = unresolved or {}
     canonical = cup_handle.canonical_bars(bars)
     instruments = {
         symbol: _SignalBars.from_frame(group)
@@ -890,7 +921,11 @@ def _plan_signals(
         key = _event_key(event)
         pending.pop(key, None)
         session = _session(moment)
-        if key[:-1] in captured_breakouts or (market == "kr" and session not in flags):
+        if key[:-1] in captured_breakouts:
+            continue
+        if market == "kr" and (
+            session not in flags or row["symbol"] in unresolved.get(session, ())
+        ):
             continue
         breakout = _breakout_signal(
             module,
@@ -904,7 +939,8 @@ def _plan_signals(
         if breakout is None:
             continue
         signals = [breakout, *_followups(breakout, history)]
-        publish = any(
+        # Previously unavailable KR evidence can arrive after the normal publish window.
+        publish = market == "kr" or any(
             len(history.times) - history.positions[_signal_time(signal)] <= 5
             for signal in signals
         )
@@ -1092,7 +1128,7 @@ async def run(args: argparse.Namespace) -> int:
     )
     stats = _stat_rows(detections, market=args.market, timeframe=args.timeframe)
     async with pi_read_transaction() as reader:
-        flags, captured = await _signal_inputs(
+        flags, unresolved, captured = await _signal_inputs(
             reader, detections, args.market, args.timeframe
         )
     events, signal_stats = _plan_signals(
@@ -1103,6 +1139,7 @@ async def run(args: argparse.Namespace) -> int:
         timeframe=args.timeframe,
         flags=flags,
         captured=captured,
+        unresolved=unresolved,
     )
     stats.extend(signal_stats)
     summary: dict[str, Any] = {

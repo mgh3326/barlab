@@ -218,11 +218,13 @@ def test_wrong_side_consolidation_stop_is_excluded_from_risk_variants() -> None:
     assert variants["wide"] is None
 
 
-def test_daily_dagu_runs_after_tuesday_to_saturday_settlement() -> None:
+def test_daily_dagu_runs_after_weekday_kr_signal_producer() -> None:
     config = Path(
         "deploy/dagu/barlab-chart-patterns/barlab-chart-patterns-1d.yaml"
     ).read_text()
-    assert '"CRON_TZ=Asia/Seoul 20 7 * * 2-6"' in config
+    assert '"CRON_TZ=Asia/Seoul 50 7 * * 1-5"' in config
+    assert "--wait-for-kr-signals" in config
+    assert "retry_policy:\n      limit: 6\n      interval_sec: 600" in config
 
 
 class _Transaction:
@@ -568,6 +570,11 @@ def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
     monkeypatch.setattr(asyncpg, "connect", connect)
     monkeypatch.setenv(record.AT_PI_WRITE_DSN, "synthetic")
     args = ["--market", "kr", "--timeframe", "1d", "--commit"]
+    scheduled_args = [*args, "--wait-for-kr-signals"]
+    monkeypatch.setattr(record, "today_kst", lambda: session + timedelta(days=3))
+    assert record.main(scheduled_args) == 2
+    assert writer.calls == []
+    assert session.isoformat() in capsys.readouterr().err
     assert record.main(args) == 0
     assert not any(
         sql == record._INSERT_EVENT
@@ -591,7 +598,7 @@ def test_recorder_run_persists_signal_metadata_and_stock_session_inputs(
     capsys.readouterr()
 
     unresolved = {}
-    assert record.main(args) == 0
+    assert record.main(scheduled_args) == 0
 
     written = [(sql, args) for sql, args in writer.calls if sql == record._INSERT_EVENT]
     rectangle = [args for _, args in written if args[5] == "rectangle"]

@@ -28,6 +28,8 @@ from barlab.patterns import (
 from barlab.patterns.cup_handle import load_bars
 from barlab.pi import pi_read_transaction
 from barlab.signals.definitions import RS, VERSION_V1, VOL
+from barlab.signals.krx_calendar import previous_trading_session
+from barlab.signals.pipeline import today_kst
 
 AT_PI_WRITE_DSN = "AT_PI_WRITE_DSN"
 DEFINITION_VERSION = "barlab-patterns-v2"
@@ -802,23 +804,28 @@ def _session(moment: datetime) -> date:
 
 
 async def _signal_inputs(
-    conn: Any, detections: list[dict[str, Any]], market: str, timeframe: str
+    conn: Any,
+    detections: list[dict[str, Any]],
+    market: str,
+    timeframe: str,
+    *,
+    required_session: date | None = None,
 ) -> tuple[dict[date, dict[str, set[str]]], dict[date, set[str]], list[dict[str, Any]]]:
     unresolved: dict[date, set[str]] = {}
     flags: dict[date, dict[str, set[str]]] = {}
     sessions = (
-        sorted(
-            {
-                _session(moment)
-                for item in detections
-                if (moment := item["row"].get("breakout_date")) is not None
-            }
-        )
+        {
+            _session(moment)
+            for item in detections
+            if (moment := item["row"].get("breakout_date")) is not None
+        }
         if market == "kr"
-        else []
+        else set()
     )
+    if required_session is not None:
+        sessions.add(required_session)
     if sessions:
-        for row in await conn.fetch(_SELECT_KR_SIGNALS, sessions, VERSION_V1):
+        for row in await conn.fetch(_SELECT_KR_SIGNALS, sorted(sessions), VERSION_V1):
             # The left join also returns committed sessions with zero events.
             session = row["session_date"]
             symbols = flags.setdefault(session, {})
@@ -838,6 +845,10 @@ async def _signal_inputs(
             ):
                 continue
             symbols.setdefault(row["symbol"], set()).add(row["signal"])
+    if required_session is not None and required_session not in flags:
+        raise RuntimeError(
+            f"KR 신호 집계 커밋 대기 중 ({required_session.isoformat()})"
+        )
     captured = []
     for raw in await conn.fetch(
         _SELECT_CAPTURED_SIGNALS, market, timeframe, DEFINITION_VERSION
@@ -1122,6 +1133,11 @@ async def write(
 
 
 async def run(args: argparse.Namespace) -> int:
+    required_session = None
+    if getattr(args, "wait_for_kr_signals", False):
+        required_session = previous_trading_session(today_kst())
+        if required_session is None:
+            raise RuntimeError("최근 KRX 세션을 확인할 수 없습니다")
     bars = await load_bars(args.market, args.timeframe, None)
     detections, events, counts = detect(
         bars, market=args.market, timeframe=args.timeframe
@@ -1129,7 +1145,11 @@ async def run(args: argparse.Namespace) -> int:
     stats = _stat_rows(detections, market=args.market, timeframe=args.timeframe)
     async with pi_read_transaction() as reader:
         flags, unresolved, captured = await _signal_inputs(
-            reader, detections, args.market, args.timeframe
+            reader,
+            detections,
+            args.market,
+            args.timeframe,
+            required_session=required_session,
         )
     events, signal_stats = _plan_signals(
         bars,
@@ -1191,7 +1211,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--timeframe", choices=("1d",), required=True)
     parser.add_argument("--commit", action="store_true")
+    parser.add_argument(
+        "--wait-for-kr-signals",
+        action="store_true",
+        help="require a committed KR signal run for the previous KRX session",
+    )
     args = parser.parse_args(argv)
+    if args.wait_for_kr_signals and args.market != "kr":
+        parser.error("--wait-for-kr-signals requires --market kr")
     try:
         return asyncio.run(run(args))
     except (RuntimeError, ValueError) as exc:

@@ -1,0 +1,1310 @@
+{
+  "grades": {
+    "cutoff": "2026-12-14 23:45:00+00:00",
+    "definition_version": 1,
+    "input_basis": {
+      "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+      "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+      "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+      "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+      "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+      "krx_official_daily": "2026-12-14T23:37:00+00:00",
+      "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+      "symbol_sectors": "2026-12-12T23:45:00+00:00"
+    },
+    "row_count": 9,
+    "rows": [
+      {
+        "letters": {
+          "composite_grade": "F",
+          "growth_grade": "F",
+          "momentum_grade": "F",
+          "profit_grade": "F",
+          "quality_grade": "F",
+          "value_grade": "F"
+        },
+        "missing_inputs": {
+          "composite_grade": [],
+          "growth_grade": [],
+          "momentum_grade": [],
+          "profit_grade": [
+            "roic",
+            "roce"
+          ],
+          "quality_grade": [
+            "fscore",
+            "z_score"
+          ],
+          "value_grade": [
+            "evebitda",
+            "pfcr"
+          ]
+        },
+        "ordinal": 1,
+        "points": {
+          "composite_grade": "0",
+          "growth_grade": "0",
+          "momentum_grade": "0",
+          "profit_grade": "0",
+          "quality_grade": "0",
+          "value_grade": "0"
+        },
+        "reasons": {},
+        "sector": "전기전자",
+        "symbol": "000001"
+      },
+      {
+        "letters": {
+          "composite_grade": "C",
+          "growth_grade": "C",
+          "momentum_grade": "C",
+          "profit_grade": "C",
+          "quality_grade": "C",
+          "value_grade": "C"
+        },
+        "missing_inputs": {
+          "composite_grade": [],
+          "growth_grade": [],
+          "momentum_grade": [],
+          "profit_grade": [
+            "roic",
+            "roce"
+          ],
+          "quality_grade": [
+            "fscore",
+            "z_score"
+          ],
+          "value_grade": [
+            "evebitda",
+            "pfcr"
+          ]
+        },
+        "ordinal": 2,
+        "points": {
+          "composite_grade": "20",
+          "growth_grade": "20",
+          "momentum_grade": "20",
+          "profit_grade": "20",
+          "quality_grade": "20",
+          "value_grade": "20"
+        },
+        "reasons": {},
+        "sector": "전기전자",
+        "symbol": "000002"
+      },
+      {
+        "letters": {
+          "composite_grade": "B-",
+          "growth_grade": "B-",
+          "momentum_grade": "B-",
+          "profit_grade": "B-",
+          "quality_grade": "B-",
+          "value_grade": "B-"
+        },
+        "missing_inputs": {
+          "composite_grade": [],
+          "growth_grade": [],
+          "momentum_grade": [],
+          "profit_grade": [
+            "roic",
+            "roce"
+          ],
+          "quality_grade": [
+            "fscore",
+            "z_score"
+          ],
+          "value_grade": [
+            "evebitda",
+            "pfcr"
+          ]
+        },
+        "ordinal": 3,
+        "points": {
+          "composite_grade": "40",
+          "growth_grade": "40",
+          "momentum_grade": "40",
+          "profit_grade": "40",
+          "quality_grade": "40",
+          "value_grade": "40"
+        },
+        "reasons": {},
+        "sector": "전기전자",
+        "symbol": "000003"
+      },
+      {
+        "letters": {
+          "composite_grade": "B+",
+          "growth_grade": "B+",
+          "momentum_grade": "B+",
+          "profit_grade": "B+",
+          "quality_grade": "B+",
+          "value_grade": "B+"
+        },
+        "missing_inputs": {
+          "composite_grade": [],
+          "growth_grade": [],
+          "momentum_grade": [],
+          "profit_grade": [
+            "roic",
+            "roce"
+          ],
+          "quality_grade": [
+            "fscore",
+            "z_score"
+          ],
+          "value_grade": [
+            "evebitda",
+            "pfcr"
+          ]
+        },
+        "ordinal": 4,
+        "points": {
+          "composite_grade": "60",
+          "growth_grade": "60",
+          "momentum_grade": "60",
+          "profit_grade": "60",
+          "quality_grade": "60",
+          "value_grade": "60"
+        },
+        "reasons": {},
+        "sector": "전기전자",
+        "symbol": "000004"
+      },
+      {
+        "letters": {
+          "composite_grade": "A+",
+          "growth_grade": "A+",
+          "momentum_grade": "A+",
+          "profit_grade": "A+",
+          "quality_grade": "A+",
+          "value_grade": "A+"
+        },
+        "missing_inputs": {
+          "composite_grade": [],
+          "growth_grade": [],
+          "momentum_grade": [],
+          "profit_grade": [
+            "roic",
+            "roce"
+          ],
+          "quality_grade": [
+            "fscore",
+            "z_score"
+          ],
+          "value_grade": [
+            "evebitda",
+            "pfcr"
+          ]
+        },
+        "ordinal": 5,
+        "points": {
+          "composite_grade": "90",
+          "growth_grade": "90",
+          "momentum_grade": "90",
+          "profit_grade": "90",
+          "quality_grade": "90",
+          "value_grade": "90"
+        },
+        "reasons": {},
+        "sector": "전기전자",
+        "symbol": "000005"
+      },
+      {
+        "letters": {
+          "composite_grade": "A+",
+          "growth_grade": "A+",
+          "momentum_grade": "A+",
+          "profit_grade": "A+",
+          "quality_grade": "A+",
+          "value_grade": "A+"
+        },
+        "missing_inputs": {
+          "composite_grade": [],
+          "growth_grade": [],
+          "momentum_grade": [],
+          "profit_grade": [
+            "roic",
+            "roce"
+          ],
+          "quality_grade": [
+            "fscore",
+            "z_score"
+          ],
+          "value_grade": [
+            "evebitda",
+            "pfcr"
+          ]
+        },
+        "ordinal": 6,
+        "points": {
+          "composite_grade": "90",
+          "growth_grade": "90",
+          "momentum_grade": "90",
+          "profit_grade": "90",
+          "quality_grade": "90",
+          "value_grade": "90"
+        },
+        "reasons": {},
+        "sector": "전기전자",
+        "symbol": "000006"
+      },
+      {
+        "letters": {},
+        "missing_inputs": {
+          "composite_grade": [
+            "value_grade",
+            "growth_grade",
+            "profit_grade",
+            "quality_grade",
+            "momentum_grade"
+          ],
+          "growth_grade": [],
+          "momentum_grade": [],
+          "profit_grade": [
+            "roic",
+            "roce"
+          ],
+          "quality_grade": [
+            "fscore",
+            "z_score"
+          ],
+          "value_grade": [
+            "evebitda",
+            "pfcr"
+          ]
+        },
+        "ordinal": 7,
+        "points": {},
+        "reasons": {
+          "composite_grade": "small_sector",
+          "growth_grade": "small_sector",
+          "momentum_grade": "small_sector",
+          "profit_grade": "small_sector",
+          "quality_grade": "small_sector",
+          "value_grade": "small_sector"
+        },
+        "sector": "금융",
+        "symbol": "000007"
+      },
+      {
+        "letters": {},
+        "missing_inputs": {
+          "composite_grade": [
+            "value_grade",
+            "growth_grade",
+            "profit_grade",
+            "quality_grade",
+            "momentum_grade"
+          ],
+          "growth_grade": [],
+          "momentum_grade": [
+            "momentum_3",
+            "momentum_6",
+            "momentum_12",
+            "Log_RS_200",
+            "sharpe"
+          ],
+          "profit_grade": [
+            "roic",
+            "roce"
+          ],
+          "quality_grade": [
+            "fscore",
+            "z_score"
+          ],
+          "value_grade": [
+            "pbr",
+            "evebitda",
+            "pfcr"
+          ]
+        },
+        "ordinal": 8,
+        "points": {},
+        "reasons": {
+          "composite_grade": "small_sector",
+          "growth_grade": "small_sector",
+          "momentum_grade": "small_sector",
+          "profit_grade": "small_sector",
+          "quality_grade": "small_sector",
+          "value_grade": "small_sector"
+        },
+        "sector": "금융",
+        "symbol": "000008"
+      },
+      {
+        "letters": {},
+        "missing_inputs": {
+          "composite_grade": [
+            "value_grade",
+            "growth_grade",
+            "profit_grade",
+            "quality_grade",
+            "momentum_grade"
+          ],
+          "growth_grade": [],
+          "momentum_grade": [],
+          "profit_grade": [
+            "roic",
+            "roce"
+          ],
+          "quality_grade": [
+            "fscore",
+            "z_score"
+          ],
+          "value_grade": [
+            "evebitda",
+            "pfcr"
+          ]
+        },
+        "ordinal": 9,
+        "points": {},
+        "reasons": {
+          "composite_grade": "missing_sector",
+          "growth_grade": "missing_sector",
+          "momentum_grade": "missing_sector",
+          "profit_grade": "missing_sector",
+          "quality_grade": "missing_sector",
+          "value_grade": "missing_sector"
+        },
+        "sector": null,
+        "symbol": "000009"
+      }
+    ],
+    "session_date": "2026-12-14"
+  },
+  "refusals": {
+    "official_market_cap_unavailable": {
+      "input_basis": {
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "summary": {
+        "caveats": {
+          "per": "시가총액 ÷ TTM 지배순이익 우선, 네이버 PER 대체.",
+          "roe": "TTM 지배순이익 ÷ 최근 지배자본 × 100 우선. 연간 ROE 대체 가능."
+        },
+        "checked": 9,
+        "family": "quantus",
+        "missing_metrics": [],
+        "passed": 0,
+        "preset_id": "low_per_high_roe",
+        "status": "not_computable",
+        "unavailable_reason": "official_market_cap_unavailable",
+        "undeterminable": {
+          "official_market_cap_unavailable": 9
+        },
+        "undeterminable_symbols": 9,
+        "version": 2
+      }
+    },
+    "universe_coverage_unavailable": {
+      "input_basis": {},
+      "summary": {
+        "caveats": {
+          "per": "시가총액 ÷ TTM 지배순이익 우선, 네이버 PER 대체.",
+          "roe": "TTM 지배순이익 ÷ 최근 지배자본 × 100 우선. 연간 ROE 대체 가능."
+        },
+        "checked": 0,
+        "family": "quantus",
+        "missing_metrics": [],
+        "passed": 0,
+        "preset_id": "low_per_high_roe",
+        "status": "not_computable",
+        "unavailable_reason": "universe_coverage_unavailable",
+        "undeterminable": {
+          "universe_coverage_unavailable": 0
+        },
+        "undeterminable_symbols": 0,
+        "version": 2
+      }
+    }
+  },
+  "runs": {
+    "grade_garp": {
+      "caveats": {
+        "growth_grade": "0–100점 업종 내 백분위. 입력 출처·모집단은 퀀터스와 다를 수 있다.",
+        "value_grade": "0–100점 업종 내 백분위. 입력 출처·모집단은 퀀터스와 다를 수 있다."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [],
+      "passed": 3,
+      "preset_id": "grade_garp",
+      "rows": [
+        {
+          "metric_values": {
+            "growth_grade": "60",
+            "market_cap": "2999999999600.00",
+            "value_grade": "60"
+          },
+          "rank": 1,
+          "symbol": "000004"
+        },
+        {
+          "metric_values": {
+            "growth_grade": "90",
+            "market_cap": "2999999999500.00",
+            "value_grade": "90"
+          },
+          "rank": 2,
+          "symbol": "000005"
+        },
+        {
+          "metric_values": {
+            "growth_grade": "90",
+            "market_cap": "2999999999500.00",
+            "value_grade": "90"
+          },
+          "rank": 3,
+          "symbol": "000006"
+        }
+      ],
+      "session_date": "2026-12-14",
+      "status": "computed",
+      "undeterminable": {
+        "missing:growth_grade": 3,
+        "missing:value_grade": 3
+      },
+      "undeterminable_symbols": 3,
+      "version": 2
+    },
+    "grade_quality_value": {
+      "caveats": {
+        "quality_grade": "0–100점 업종 내 백분위. 입력 출처·모집단은 퀀터스와 다를 수 있다.",
+        "value_grade": "0–100점 업종 내 백분위. 입력 출처·모집단은 퀀터스와 다를 수 있다."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [],
+      "passed": 2,
+      "preset_id": "grade_quality_value",
+      "rows": [
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "quality_grade": "90",
+            "value_grade": "90"
+          },
+          "rank": 1,
+          "symbol": "000005"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "quality_grade": "90",
+            "value_grade": "90"
+          },
+          "rank": 2,
+          "symbol": "000006"
+        }
+      ],
+      "session_date": "2026-12-14",
+      "status": "computed",
+      "undeterminable": {
+        "missing:quality_grade": 3,
+        "missing:value_grade": 3
+      },
+      "undeterminable_symbols": 3,
+      "version": 2
+    },
+    "growth_stocks": {
+      "caveats": {
+        "eps_growth": "인접 연간 EPS 성장률 %. 기본 또는 희석 EPS 출처 차이 가능.",
+        "gp_growth": "FnGuide 인접 회계연도 매출총이익 성장률 %. DART 대체.",
+        "operating_margin": "TTM 영업이익률 % 우선. 퀀터스의 단분기 수치와 기간 차이."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [],
+      "passed": 7,
+      "preset_id": "growth_stocks",
+      "rows": [
+        {
+          "metric_values": {
+            "eps_growth": "51.21951219512195121951219510",
+            "gp_growth": "25.00",
+            "market_cap": "2999999999700.00",
+            "operating_margin": "15.00"
+          },
+          "rank": 1,
+          "symbol": "000003"
+        },
+        {
+          "metric_values": {
+            "eps_growth": "58.33333333333333333333333330",
+            "gp_growth": "33.33333333333333333333333330",
+            "market_cap": "2999999999600.00",
+            "operating_margin": "20.0"
+          },
+          "rank": 2,
+          "symbol": "000004"
+        },
+        {
+          "metric_values": {
+            "eps_growth": "63.63636363636363636363636360",
+            "gp_growth": "41.66666666666666666666666670",
+            "market_cap": "2999999999500.00",
+            "operating_margin": "25.00"
+          },
+          "rank": 3,
+          "symbol": "000005"
+        },
+        {
+          "metric_values": {
+            "eps_growth": "63.63636363636363636363636360",
+            "gp_growth": "41.66666666666666666666666670",
+            "market_cap": "2999999999500.00",
+            "operating_margin": "25.00"
+          },
+          "rank": 4,
+          "symbol": "000006"
+        },
+        {
+          "metric_values": {
+            "eps_growth": "63.63636363636363636363636360",
+            "gp_growth": "41.66666666666666666666666670",
+            "market_cap": "2999999999500.00",
+            "operating_margin": "25.00"
+          },
+          "rank": 5,
+          "symbol": "000007"
+        },
+        {
+          "metric_values": {
+            "eps_growth": "63.63636363636363636363636360",
+            "gp_growth": "41.66666666666666666666666670",
+            "market_cap": "2999999999500.00",
+            "operating_margin": "25.00"
+          },
+          "rank": 6,
+          "symbol": "000008"
+        },
+        {
+          "metric_values": {
+            "eps_growth": "63.63636363636363636363636360",
+            "gp_growth": "41.66666666666666666666666670",
+            "market_cap": "2999999999500.00",
+            "operating_margin": "25.00"
+          },
+          "rank": 7,
+          "symbol": "000009"
+        }
+      ],
+      "session_date": "2026-12-14",
+      "status": "computed",
+      "undeterminable": {},
+      "undeterminable_symbols": 0,
+      "version": 2
+    },
+    "high_dividend": {
+      "caveats": {
+        "debt_ratio": "최신 부채총계 ÷ 지배자본 × 100 우선.",
+        "dividend_yield": "최신 네이버 배당수익률 소수를 백분율로 변환. 배당 기준 기간 차이 가능.",
+        "per": "시가총액 ÷ TTM 지배순이익 우선, 네이버 PER 대체."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [],
+      "passed": 7,
+      "preset_id": "high_dividend",
+      "rows": [
+        {
+          "metric_values": {
+            "debt_ratio": "66.66666666666666666666666667",
+            "dividend_yield": "3.3000",
+            "market_cap": "2999999999700.00",
+            "per": "0.000009999999999"
+          },
+          "rank": 1,
+          "symbol": "000003"
+        },
+        {
+          "metric_values": {
+            "debt_ratio": "50.0",
+            "dividend_yield": "4.4000",
+            "market_cap": "2999999999600.00",
+            "per": "0.00000937499999875"
+          },
+          "rank": 2,
+          "symbol": "000004"
+        },
+        {
+          "metric_values": {
+            "debt_ratio": "40.0",
+            "dividend_yield": "5.5000",
+            "market_cap": "2999999999500.00",
+            "per": "0.000008823529410294117647058823529"
+          },
+          "rank": 3,
+          "symbol": "000005"
+        },
+        {
+          "metric_values": {
+            "debt_ratio": "40.0",
+            "dividend_yield": "5.5000",
+            "market_cap": "2999999999500.00",
+            "per": "0.000008823529410294117647058823529"
+          },
+          "rank": 4,
+          "symbol": "000006"
+        },
+        {
+          "metric_values": {
+            "debt_ratio": "40.0",
+            "dividend_yield": "5.5000",
+            "market_cap": "2999999999500.00",
+            "per": "0.000008823529410294117647058823529"
+          },
+          "rank": 5,
+          "symbol": "000007"
+        },
+        {
+          "metric_values": {
+            "debt_ratio": "40.0",
+            "dividend_yield": "5.5000",
+            "market_cap": "2999999999500.00",
+            "per": "0.000008823529410294117647058823529"
+          },
+          "rank": 6,
+          "symbol": "000008"
+        },
+        {
+          "metric_values": {
+            "debt_ratio": "40.0",
+            "dividend_yield": "5.5000",
+            "market_cap": "2999999999500.00",
+            "per": "0.000008823529410294117647058823529"
+          },
+          "rank": 7,
+          "symbol": "000009"
+        }
+      ],
+      "session_date": "2026-12-14",
+      "status": "computed",
+      "undeterminable": {},
+      "undeterminable_symbols": 0,
+      "version": 2
+    },
+    "low_per_high_roe": {
+      "caveats": {
+        "per": "시가총액 ÷ TTM 지배순이익 우선, 네이버 PER 대체.",
+        "roe": "TTM 지배순이익 ÷ 최근 지배자본 × 100 우선. 연간 ROE 대체 가능."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [],
+      "passed": 9,
+      "preset_id": "low_per_high_roe",
+      "rows": [
+        {
+          "metric_values": {
+            "market_cap": "2999999999700.00",
+            "per": "0.00001153846153730769230769230769",
+            "roe": "40.0"
+          },
+          "rank": 1,
+          "symbol": "000001"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999700.00",
+            "per": "0.00001071428571321428571428571429",
+            "roe": "40.0"
+          },
+          "rank": 2,
+          "symbol": "000002"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999700.00",
+            "per": "0.000009999999999",
+            "roe": "40.0"
+          },
+          "rank": 3,
+          "symbol": "000003"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999600.00",
+            "per": "0.00000937499999875",
+            "roe": "40.0"
+          },
+          "rank": 4,
+          "symbol": "000004"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "per": "0.000008823529410294117647058823529",
+            "roe": "40.0"
+          },
+          "rank": 5,
+          "symbol": "000005"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "per": "0.000008823529410294117647058823529",
+            "roe": "40.0"
+          },
+          "rank": 6,
+          "symbol": "000006"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "per": "0.000008823529410294117647058823529",
+            "roe": "40.0"
+          },
+          "rank": 7,
+          "symbol": "000007"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "per": "0.000008823529410294117647058823529",
+            "roe": "40.0"
+          },
+          "rank": 8,
+          "symbol": "000008"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "per": "0.000008823529410294117647058823529",
+            "roe": "40.0"
+          },
+          "rank": 9,
+          "symbol": "000009"
+        }
+      ],
+      "session_date": "2026-12-14",
+      "status": "computed",
+      "undeterminable": {},
+      "undeterminable_symbols": 0,
+      "version": 2
+    },
+    "momentum_large_cap": {
+      "caveats": {
+        "rs_20": "20세션 종가 수익률(소수). 시장 대비 초과수익 여부가 공개되지 않아 절대수익률을 사용한다.",
+        "rs_50": "50세션 종가 수익률(소수). 시장 대비 초과수익 여부가 공개되지 않아 절대수익률을 사용한다."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [],
+      "passed": 8,
+      "preset_id": "momentum_large_cap",
+      "rows": [
+        {
+          "metric_values": {
+            "market_cap": "2999999999700.00",
+            "rs_20": "0.038179148311306901615271659",
+            "rs_50": "0.149593495934959349593495935"
+          },
+          "rank": 1,
+          "symbol": "000001"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999700.00",
+            "rs_20": "0.057641921397379912663755459",
+            "rs_50": "0.188420019627085377821393523"
+          },
+          "rank": 2,
+          "symbol": "000002"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999700.00",
+            "rs_20": "0.065879428216283405842137974",
+            "rs_50": "0.205200281096275474349964863"
+          },
+          "rank": 3,
+          "symbol": "000003"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999600.00",
+            "rs_20": "0.070429329474191992281717318",
+            "rs_50": "0.214559386973180076628352490"
+          },
+          "rank": 4,
+          "symbol": "000004"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "rs_20": "0.073314938904217579818683484",
+            "rs_50": "0.220528910802330793366203496"
+          },
+          "rank": 5,
+          "symbol": "000005"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "rs_20": "0.073314938904217579818683484",
+            "rs_50": "0.220528910802330793366203496"
+          },
+          "rank": 6,
+          "symbol": "000006"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "rs_20": "0.073314938904217579818683484",
+            "rs_50": "0.220528910802330793366203496"
+          },
+          "rank": 7,
+          "symbol": "000007"
+        },
+        {
+          "metric_values": {
+            "market_cap": "2999999999500.00",
+            "rs_20": "0.073314938904217579818683484",
+            "rs_50": "0.220528910802330793366203496"
+          },
+          "rank": 8,
+          "symbol": "000009"
+        }
+      ],
+      "session_date": "2026-12-14",
+      "status": "computed",
+      "undeterminable": {
+        "missing:rs_20": 1,
+        "missing:rs_50": 1
+      },
+      "undeterminable_symbols": 1,
+      "version": 2
+    },
+    "toss_10": {
+      "caveats": {
+        "gross_margin_ttm": "동일 기간의 FnGuide TTM 매출총이익 ÷ 매출 × 100."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [
+        "roe_ttm"
+      ],
+      "passed": 0,
+      "preset_id": "toss_10",
+      "rows": [],
+      "session_date": "2026-12-14",
+      "status": "not_computable",
+      "undeterminable": {
+        "unavailable_metric": 9
+      },
+      "undeterminable_symbols": 9,
+      "version": 1
+    },
+    "toss_12": {
+      "caveats": {
+        "toss_pbr": "저장된 네이버 PBR. 장부가 기준 시각 차이 가능.",
+        "toss_per": "저장된 네이버 PER. 이익 기간과 적자 처리 차이 가능.",
+        "week_high_age": "252세션 장중 고가 최고점의 최근 발생 이후 지난 KRX 세션 수."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [],
+      "passed": 4,
+      "preset_id": "toss_12",
+      "rows": [
+        {
+          "metric_values": {
+            "toss_pbr": "1.00",
+            "toss_per": "2.00",
+            "week_high_age": "0"
+          },
+          "rank": 1,
+          "symbol": "000004"
+        },
+        {
+          "metric_values": {
+            "toss_pbr": "0.75",
+            "toss_per": "3.00",
+            "week_high_age": "0"
+          },
+          "rank": 2,
+          "symbol": "000003"
+        },
+        {
+          "metric_values": {
+            "toss_pbr": "0.50",
+            "toss_per": "4.00",
+            "week_high_age": "0"
+          },
+          "rank": 3,
+          "symbol": "000002"
+        },
+        {
+          "metric_values": {
+            "toss_pbr": "0.25",
+            "toss_per": "5.00",
+            "week_high_age": "0"
+          },
+          "rank": 4,
+          "symbol": "000001"
+        }
+      ],
+      "session_date": "2026-12-14",
+      "status": "computed",
+      "undeterminable": {
+        "missing:toss_pbr": 1,
+        "missing:week_high_age": 1
+      },
+      "undeterminable_symbols": 1,
+      "version": 1
+    },
+    "toss_18": {
+      "caveats": {
+        "frgn_net_delta": "당일−직전 KRX 세션 외국인 순매수 주식수. 두 관측 필수.",
+        "inst_net_delta": "당일−직전 KRX 세션 기관 순매수 주식수. 두 관측 필수.",
+        "ret_1d": "직전 1세션 대비 종가 수익률 %. 수정주가 정의는 미확인."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [],
+      "passed": 9,
+      "preset_id": "toss_18",
+      "rows": [
+        {
+          "metric_values": {
+            "frgn_net_delta": "5",
+            "inst_net_delta": "5",
+            "ret_1d": "0.368595650571323258385551100"
+          },
+          "rank": 1,
+          "symbol": "000005"
+        },
+        {
+          "metric_values": {
+            "frgn_net_delta": "5",
+            "inst_net_delta": "5",
+            "ret_1d": "0.368595650571323258385551100"
+          },
+          "rank": 2,
+          "symbol": "000006"
+        },
+        {
+          "metric_values": {
+            "frgn_net_delta": "5",
+            "inst_net_delta": "5",
+            "ret_1d": "0.368595650571323258385551100"
+          },
+          "rank": 3,
+          "symbol": "000007"
+        },
+        {
+          "metric_values": {
+            "frgn_net_delta": "5",
+            "inst_net_delta": "5",
+            "ret_1d": "0.368595650571323258385551100"
+          },
+          "rank": 4,
+          "symbol": "000008"
+        },
+        {
+          "metric_values": {
+            "frgn_net_delta": "5",
+            "inst_net_delta": "5",
+            "ret_1d": "0.368595650571323258385551100"
+          },
+          "rank": 5,
+          "symbol": "000009"
+        },
+        {
+          "metric_values": {
+            "frgn_net_delta": "4",
+            "inst_net_delta": "4",
+            "ret_1d": "0.361827227498869289914066000"
+          },
+          "rank": 6,
+          "symbol": "000004"
+        },
+        {
+          "metric_values": {
+            "frgn_net_delta": "3",
+            "inst_net_delta": "3",
+            "ret_1d": "0.351082504388531304856641300"
+          },
+          "rank": 7,
+          "symbol": "000003"
+        },
+        {
+          "metric_values": {
+            "frgn_net_delta": "2",
+            "inst_net_delta": "2",
+            "ret_1d": "0.331400165700082850041425000"
+          },
+          "rank": 8,
+          "symbol": "000002"
+        },
+        {
+          "metric_values": {
+            "frgn_net_delta": "1",
+            "inst_net_delta": "1",
+            "ret_1d": "0.283687943262411347517730500"
+          },
+          "rank": 9,
+          "symbol": "000001"
+        }
+      ],
+      "session_date": "2026-12-14",
+      "status": "computed",
+      "undeterminable": {},
+      "undeterminable_symbols": 0,
+      "version": 1
+    },
+    "toss_2": {
+      "caveats": {
+        "ret_5d": "5세션 전 대비 종가 수익률 %. 시간·거래소 기준 차이 가능.",
+        "up_streak_days": "현재부터 종가가 연속으로 오른 KRX 세션 수."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [],
+      "passed": 8,
+      "preset_id": "toss_2",
+      "rows": [
+        {
+          "metric_values": {
+            "ret_5d": "1.870557426112981668537224100",
+            "up_streak_days": "9"
+          },
+          "rank": 1,
+          "symbol": "000005"
+        },
+        {
+          "metric_values": {
+            "ret_5d": "1.870557426112981668537224100",
+            "up_streak_days": "9"
+          },
+          "rank": 2,
+          "symbol": "000006"
+        },
+        {
+          "metric_values": {
+            "ret_5d": "1.870557426112981668537224100",
+            "up_streak_days": "9"
+          },
+          "rank": 3,
+          "symbol": "000007"
+        },
+        {
+          "metric_values": {
+            "ret_5d": "1.870557426112981668537224100",
+            "up_streak_days": "9"
+          },
+          "rank": 4,
+          "symbol": "000009"
+        },
+        {
+          "metric_values": {
+            "ret_5d": "1.835704451583295089490592000",
+            "up_streak_days": "9"
+          },
+          "rank": 5,
+          "symbol": "000004"
+        },
+        {
+          "metric_values": {
+            "ret_5d": "1.780415430267062314540059300",
+            "up_streak_days": "9"
+          },
+          "rank": 6,
+          "symbol": "000003"
+        },
+        {
+          "metric_values": {
+            "ret_5d": "1.679261125104953820319059600",
+            "up_streak_days": "9"
+          },
+          "rank": 7,
+          "symbol": "000002"
+        },
+        {
+          "metric_values": {
+            "ret_5d": "1.434720229555236728837876600",
+            "up_streak_days": "7"
+          },
+          "rank": 8,
+          "symbol": "000001"
+        }
+      ],
+      "session_date": "2026-12-14",
+      "status": "computed",
+      "undeterminable": {
+        "missing:ret_5d": 1,
+        "missing:up_streak_days": 1
+      },
+      "undeterminable_symbols": 1,
+      "version": 1
+    },
+    "toss_4": {
+      "caveats": {
+        "toss_per": "저장된 네이버 PER. 이익 기간과 적자 처리 차이 가능."
+      },
+      "checked": 9,
+      "cutoff": "2026-12-14 23:45:00+00:00",
+      "input_basis": {
+        "financial_fundamentals_snapshots": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:committed": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:finance": "2026-12-14T23:37:00+00:00",
+        "financial_statement_values:roe": "2026-12-14T23:37:00+00:00",
+        "investor_flow_snapshots": "2026-12-14T23:37:00+00:00",
+        "kr_candles_1d": "2026-12-14T23:00:00+00:00",
+        "kr_symbol_universe": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily": "2026-12-14T23:37:00+00:00",
+        "krx_official_daily_market_completions": "2026-12-14T23:37:00+00:00",
+        "market_valuation_snapshots": "2026-12-14T23:37:00+00:00",
+        "symbol_sectors": "2026-12-12T23:45:00+00:00"
+      },
+      "missing_metrics": [
+        "revenue_cagr_3y_ttm",
+        "income_cagr_3y_ttm"
+      ],
+      "passed": 0,
+      "preset_id": "toss_4",
+      "rows": [],
+      "session_date": "2026-12-14",
+      "status": "not_computable",
+      "undeterminable": {
+        "unavailable_metric": 9
+      },
+      "undeterminable_symbols": 9,
+      "version": 1
+    }
+  },
+  "source": "auto_trader@afae3b15197f139341ccdd1390142252e4b7f268"
+}

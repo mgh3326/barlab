@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -59,11 +59,20 @@ COLUMN_SCALES = {
 
 def quantize_value(column: str, value: Any) -> Any:
     """Round a recomputed value to its stored AT column scale, if it has one."""
-    if isinstance(value, Decimal) and column in COLUMN_SCALES and value.is_finite():
+    if not (
+        isinstance(value, Decimal) and column in COLUMN_SCALES and value.is_finite()
+    ):
+        return value
+    scale = COLUMN_SCALES[column]
+    # The default 28-digit context makes quantize raise InvalidOperation for
+    # wide NUMERICs (the US closes this module now admits), so size the
+    # context to the value: coefficient digits or integer digits + scale + 1.
+    integer_digits = max(value.adjusted() + 1, 1)
+    with localcontext() as ctx:
+        ctx.prec = max(len(value.as_tuple().digits), integer_digits + scale + 1)
         return value.quantize(
-            Decimal(1).scaleb(-COLUMN_SCALES[column]), rounding=ROUND_HALF_UP
+            Decimal(1).scaleb(-scale), rounding=ROUND_HALF_UP, context=ctx
         )
-    return value
 
 
 def quantize_row(row: Mapping[str, Any]) -> dict[str, Any]:

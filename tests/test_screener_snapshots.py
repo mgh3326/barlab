@@ -348,3 +348,29 @@ def test_us_wide_numeric_close_builds_exactly():
     assert len(planned) == 1
     assert planned[0]["latest_close"] == big
     assert planned[0]["change_amount"] == big - Decimal(14)
+
+
+def test_quantize_value_handles_wide_values_beyond_default_context():
+    big = Decimal("123456789012345678901234567890.12345678901")
+
+    assert pipeline.quantize_value("latest_close", big) == Decimal(
+        "123456789012345678901234567890.123457"
+    )
+
+
+@aio
+async def test_compare_and_changed_rows_handle_wide_us_close():
+    big = Decimal("123456789012345678901234567890.123456789012345")
+    raw = bars("AAPL", [10, 11, 12, 13, 14], market="us", volume=10)
+    raw[-1] = {**raw[-1], "close": big}
+    planned, _ = pipeline.build_snapshots("us", raw, today=DAY)
+    stored = pipeline.quantize_row(planned[0])
+    reader = FakeConn(
+        bars_rows=[{"symbol": "AAPL", **row} for row in raw], stored_rows=[stored]
+    )
+
+    result = await run("us", DAY, compare=True, reader=reader)
+
+    assert result["match"] is True
+    assert result["differing"] == 0
+    assert store.changed_rows(planned, {("AAPL", DAY): stored}) == []

@@ -1,7 +1,7 @@
-# 미등록 스케줄 복사본. 매일 캔들 동기화가 끝난 뒤 KR 1d 패턴을 기록한다.
+# 미등록 스케줄 복사본. 평일 KR 신호 집계가 커밋된 뒤 KR 1d 패턴을 기록한다.
 description: "KR daily chart patterns (desktop barlab)"
 schedule:
-  - "CRON_TZ=Asia/Seoul 20 7 * * 2-6"
+  - "CRON_TZ=Asia/Seoul 50 7 * * 1-5"
 max_active_runs: 1
 hist_retention_days: 30
 worker_selector:
@@ -10,11 +10,14 @@ steps:
   - name: record
     script: |
       rc=0
-      uv run --locked --project "$BARLAB_HOME" python -m barlab.patterns.record --market kr --timeframe 1d --commit || rc=$?
+      uv run --locked --project "$BARLAB_HOME" python -m barlab.patterns.record --market kr --timeframe 1d --commit --wait-for-kr-signals || rc=$?
       exit "$rc"
     env:
       BARLAB_HOME: /Users/mgh3326/work/barlab
     timeout_sec: 1800
+    retry_policy:
+      limit: 6
+      interval_sec: 600
 handler_on:
   success:
     command: 'logger -t barlab-dagu-chart-patterns "dag=barlab-chart-patterns-1d status=success"'

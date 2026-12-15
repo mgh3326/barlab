@@ -1257,8 +1257,11 @@ async def run(args: argparse.Namespace) -> int:
     return 0
 
 
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def _parser(
+    description: str = __doc__.splitlines()[0],
+    rejected_help: str = "include geometry rejected by the prior-uptrend rule",
+) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument(
         "--market", choices=("kr", "us", "upbit", "binance"), required=True
     )
@@ -1271,7 +1274,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--include-rejected",
         action="store_true",
-        help="include geometry rejected by the prior-uptrend rule",
+        help=rejected_help,
     )
     parser.add_argument(
         "--liquidity-floor",

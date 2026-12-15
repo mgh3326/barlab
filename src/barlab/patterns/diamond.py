@@ -8,6 +8,7 @@ import sys
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
 import polars as pl
 
@@ -132,8 +133,12 @@ def _geometry(
     return _Diamond(tuple(peaks), tuple(troughs), kind, right_high, right_low)
 
 
+class _Boundaries(Protocol):
+    def boundaries(self, index: int) -> tuple[float, float]: ...
+
+
 def _outcomes(
-    diamond: _Diamond,
+    pattern: _Boundaries,
     bars: pl.DataFrame,
     index: int,
     sign: int,
@@ -158,7 +163,7 @@ def _outcomes(
                 swing_result = False
             elif hit_target:
                 swing_result = True
-        boundary = diamond.boundaries(index + offset)[0 if sign == 1 else 1]
+        boundary = pattern.boundaries(index + offset)[0 if sign == 1 else 1]
         if low <= boundary <= high:
             pullback = True
     return {

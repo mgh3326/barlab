@@ -297,3 +297,95 @@ def test_next_open_beyond_maximum_exits_at_entry():
     assert a["minimum_before_stop"].item() is True
     assert a["maximum_before_stop"].item() is True
     assert a["net_r"].item() == 0
+
+
+def test_cli_calibrates_once_per_completed_pair(monkeypatch, tmp_path, capsys):
+    from io import StringIO
+
+    from barlab.patterns import double_top_bottom
+
+    bars = pl.concat(
+        [
+            _bars("adam", "adam"),
+            _bars("adam", "ambiguous").with_columns(pl.lit("Y").alias("symbol")),
+            _bars("eve", "adam", top=True).with_columns(pl.lit("Z").alias("symbol")),
+            _bars("eve", "eve", breakout=False).with_columns(
+                pl.lit("forming").alias("symbol")
+            ),
+        ]
+    )
+
+    async def load(market, timeframe, since):
+        assert (market, timeframe, since) == ("upbit", "4h", None)
+        return bars
+
+    monkeypatch.setattr(double_top_bottom, "load_bars", load)
+    output = tmp_path / "patterns.csv"
+    assert double_top_bottom.main(
+        ["--market", "upbit", "--timeframe", "4h", "--out", str(output)]
+    ) == 0
+    all_patterns = pl.read_csv(output)
+    assert all_patterns.filter(pl.col("state") == "forming").height == 1
+    patterns = all_patterns.filter(pl.col("state") == "completed")
+    assert patterns["symbol"].to_list() == ["X", "X", "Y", "Y", "Z", "Z"]
+    assert patterns["combination"].to_list() == [
+        "adam_adam",
+        "adam_adam",
+        "adam_eve",
+        "adam_eve",
+        "eve_adam",
+        "eve_adam",
+    ]
+    assert patterns["right_near_count"].to_list() == [3, 3, 5, 5, 3, 3]
+    assert patterns["right_near_share"].to_list() == pytest.approx(
+        [3 / 17, 3 / 17, 5 / 13, 5 / 13, 3 / 17, 3 / 17]
+    )
+    summary = pl.read_csv(StringIO(capsys.readouterr().out))
+    assert summary["market"].unique().item() == "upbit"
+    assert summary["timeframe"].unique().item() == "4h"
+    assert summary["adam_share_cut"].to_list() == pytest.approx([3 / 17] * 10)
+    assert summary["eve_share_cut"].to_list() == pytest.approx(
+        [(2 * 3 / 17 + 5 / 13) / 3] * 10
+    )
+
+
+@pytest.mark.parametrize("top", [False, True])
+@pytest.mark.parametrize(("opening", "shift"), [(100, 0), (100.25, 40)])
+def test_tiny_risk_is_excluded_per_entry_style(top, opening, shift):
+    bars = _bars(
+        top=top,
+        followup=[(opening, 114, 99, 113), *_ohlc([112] * 22)],
+    ).with_columns(pl.col("open", "high", "low", "close") + shift)
+    run = detect_patterns_detailed(bars)
+    a, b = run.patterns.to_dicts()
+    assert a["filled"] and b["filled"]
+    assert a["forward_return_20"] is not None
+    assert a["excluded_tiny_risk"] is True
+    assert a["net_r"] is None
+    assert b["excluded_tiny_risk"] is False
+    assert b["net_r"] is not None
+
+    summary = summarize_patterns(run, market="kr", timeframe="1d")
+    group = summary.filter(pl.col("combination") == "adam_eve")
+    assert group["entry_style"].to_list() == ["a", "b"]
+    assert group["completed_patterns"].to_list() == [1, 1]
+    assert group["r_samples"].to_list() == [0, 1]
+    assert group["excluded_tiny_risk"].to_list() == [1, 0]
+    assert group["expectancy_r"].to_list() == [None, b["net_r"]]
+    assert summary["excluded_tiny_risk"].sum() == 1
+
+
+def test_middle_tercile_keeps_swing_ambiguous():
+    bars = pl.concat(
+        [
+            _bars("adam", "adam"),
+            _bars("ambiguous", "eve").with_columns(pl.lit("Y").alias("symbol")),
+            _bars("eve", "ambiguous", top=True).with_columns(pl.lit("Z").alias("symbol")),
+        ]
+    )
+    patterns = detect_patterns(bars).filter(pl.col("entry_style") == "a")
+    assert patterns["left_shape"].to_list() == ["adam", "ambiguous", "eve"]
+    assert patterns["right_shape"].to_list() == ["adam", "eve", "ambiguous"]
+    assert patterns["combination"].to_list() == [
+        "adam_adam", "ambiguous", "ambiguous",
+    ]

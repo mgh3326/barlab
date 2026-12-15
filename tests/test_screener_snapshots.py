@@ -350,6 +350,73 @@ def test_us_wide_numeric_close_builds_exactly():
     assert planned[0]["change_amount"] == big - Decimal(14)
 
 
+def test_us_wide_numeric_volume_and_value_build_exactly():
+    big_price = Decimal("123456789012345678901234567890.123456789012345")
+    big_volume = Decimal("123456789012345678901234567890")
+    raw = bars("AAPL", [10, 11, 12, 13, 14], market="us", volume=10)
+    for row in raw:
+        row.update(
+            {
+                "open": Decimal(10),
+                "high": Decimal(11),
+                "low": Decimal(9),
+                "value": Decimal(100),
+            }
+        )
+    raw[-1] = {
+        **raw[-1],
+        "open": big_price,
+        "high": big_price,
+        "low": big_price,
+        "close": big_price,
+        "volume": big_volume,
+        "value": big_price,
+    }
+
+    planned, _ = pipeline.build_snapshots("us", raw, today=DAY)
+
+    assert len(planned) == 1
+    assert planned[0]["latest_close"] == big_price
+    assert planned[0]["daily_volume"] == int(big_volume)
+    assert planned[0]["daily_turnover"] == big_price * big_volume
+
+
+@aio
+async def test_compare_and_changed_rows_handle_wide_us_volume_and_value():
+    big_price = Decimal("123456789012345678901234567890.123456789012345")
+    big_volume = Decimal("123456789012345678901234567890")
+    raw = bars("AAPL", [10, 11, 12, 13, 14], market="us", volume=10)
+    for row in raw:
+        row.update(
+            {
+                "open": Decimal(10),
+                "high": Decimal(11),
+                "low": Decimal(9),
+                "value": Decimal(100),
+            }
+        )
+    raw[-1] = {
+        **raw[-1],
+        "open": big_price,
+        "high": big_price,
+        "low": big_price,
+        "close": big_price,
+        "volume": big_volume,
+        "value": big_price,
+    }
+    planned, _ = pipeline.build_snapshots("us", raw, today=DAY)
+    stored = pipeline.quantize_row(planned[0])
+    reader = FakeConn(
+        bars_rows=[{"symbol": "AAPL", **row} for row in raw], stored_rows=[stored]
+    )
+
+    result = await run("us", DAY, compare=True, reader=reader)
+
+    assert result["match"] is True
+    assert result["differing"] == 0
+    assert store.changed_rows(planned, {("AAPL", DAY): stored}) == []
+
+
 def test_quantize_value_handles_wide_values_beyond_default_context():
     big = Decimal("123456789012345678901234567890.12345678901")
 

@@ -132,6 +132,9 @@ def derive_metrics(closes: Iterable[Decimal]) -> dict[str, Any]:
     }
 
 
+NUMERIC_COLUMNS = ("open", "high", "low", "close", "volume", "value")
+
+
 def build_snapshots(
     market: str, bars: Iterable[Mapping[str, Any]], *, today: date
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
@@ -141,12 +144,15 @@ def build_snapshots(
     records = [dict(row) for row in bars]
     if not records:
         return [], {}
-    # Keep closes as exact decimal text: a NUMERIC wider than Decimal128 (seen on
-    # US) makes frame construction itself raise, and metrics parse the text with
-    # ``Decimal`` exactly. Floats never enter the computation.
+    # Keep every NUMERIC column as exact decimal text: any of open, high, low,
+    # close, volume or value wider than Decimal128 (seen on US) makes frame
+    # construction itself raise, and metrics parse the text with ``Decimal``
+    # exactly. Floats never enter the computation.
     for record in records:
-        close = record["close"]
-        record["close"] = None if close is None else str(close)
+        for column in NUMERIC_COLUMNS:
+            value = record.get(column)
+            if isinstance(value, Decimal):
+                record[column] = str(value)
     frame = pl.DataFrame(records).with_columns(
         pl.col("time")
         .map_elements(lambda value: _session_day(value, market), return_dtype=pl.Date)
@@ -169,7 +175,7 @@ def build_snapshots(
         metrics = derive_metrics(closes)
         latest = group.row(-1, named=True)
         volume_value = latest.get("volume")
-        volume = int(volume_value) if volume_value is not None else None
+        volume = int(_decimal(volume_value)) if volume_value is not None else None
         snapshots.append(
             {
                 "market": market,

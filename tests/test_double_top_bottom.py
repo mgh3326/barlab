@@ -207,7 +207,7 @@ def test_unequal_lows_use_deeper_low_for_height_and_right_low_for_stop(offset):
 
 
 def test_outside_rim_tolerance_is_not_a_pair():
-    assert detect_patterns(_bars(right_offset=-6)).is_empty()
+    assert detect_patterns(_bars(right_offset=-11)).is_empty()
 
 
 def test_candidate_requires_close_beyond_neckline():
@@ -552,13 +552,26 @@ def test_low_must_be_pivot_within_five_bars():
     highs = [low + 1 for low in lows]
     highs[26] = 120
     bars = _custom_bars(lows, highs=highs)
-    rejected = detect_patterns(bars, include_rejected=True)
+    rejected = detect_patterns(
+        bars,
+        include_rejected=True,
+        min_low_separation=10,
+        min_height_atr=2.0,
+        rim_tolerance=0.05,
+    )
     assert rejected["state"].to_list() == ["rejected_too_small"]
-    accepted = detect_patterns(bars, include_rejected=True, pivot_order=2)
+    accepted = detect_patterns(
+        bars,
+        include_rejected=True,
+        pivot_order=2,
+        min_low_separation=10,
+        min_height_atr=2.0,
+        rim_tolerance=0.05,
+    )
     assert accepted["state"].to_list() == ["forming"]
 
 
-def test_lows_must_be_at_least_ten_bars_apart():
+def test_lows_must_be_at_least_minimum_separation_bars_apart():
     lows = _DECLINE + [
         100,
         101,
@@ -581,7 +594,7 @@ def test_lows_must_be_at_least_ten_bars_apart():
     assert rejected["state"].to_list() == ["rejected_too_small"]
 
 
-def test_height_must_reach_two_atr_at_the_right_low():
+def test_height_must_reach_configured_atr_at_the_right_low():
     lows = _DECLINE + [
         100,
         101,
@@ -603,9 +616,14 @@ def test_height_must_reach_two_atr_at_the_right_low():
     highs[22] = 140
     highs[23] = 140
     bars = _custom_bars(lows, highs=highs)
-    rejected = detect_patterns(bars, include_rejected=True)
+    assert detect_patterns(bars)["state"].to_list() == ["forming"]
+    rejected = detect_patterns(
+        bars, include_rejected=True, min_height_atr=2.0, rim_tolerance=0.05
+    )
     assert rejected["state"].to_list() == ["rejected_too_small"]
-    accepted = detect_patterns(bars, include_rejected=True, min_height_atr=0.5)
+    accepted = detect_patterns(
+        bars, include_rejected=True, min_height_atr=0.5, rim_tolerance=0.05
+    )
     assert accepted["state"].to_list() == ["forming"]
 
 
@@ -638,10 +656,14 @@ def test_wide_sharp_v_and_rounded_u_land_in_different_terciles():
         (lambda: _bars(right_offset=-2), {"pivot_order": 18}, "no_pivot"),
         (lambda: _bars(), {"min_low_separation": 19}, "too_close"),
         (lambda: _bars(), {"min_height_atr": 10.0}, "too_shallow_atr"),
-        (lambda: _bars(right_offset=-6), {}, "rim_mismatch"),
+        (lambda: _bars(right_offset=-6), {"rim_tolerance": 0.05}, "rim_mismatch"),
         (lambda: _bars(prior=False), {}, "no_prior_trend"),
         (lambda: _bars(breakout=False), {}, "no_breakout"),
-        (lambda: _bars(prior=False, right_offset=-6), {}, "rim_mismatch"),
+        (
+            lambda: _bars(prior=False, right_offset=-6),
+            {"rim_tolerance": 0.05},
+            "rim_mismatch",
+        ),
     ],
 )
 def test_rejection_counts_use_first_failed_rule(bars_factory, kwargs, reason):

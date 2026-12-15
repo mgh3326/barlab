@@ -33,12 +33,12 @@ from .cup_handle import (
 from .diamond import _PRIOR_BARS, _PRIOR_MOVE, _WINDOW
 
 _RIM_TOLERANCE = 0.05
-_DEFAULT_RIM_TOLERANCE = _RIM_TOLERANCE
+_DEFAULT_RIM_TOLERANCE = 2 * _RIM_TOLERANCE
 _RETEST_WINDOW = 10
 _DEFAULT_PIVOT_ORDER = 5
-_DEFAULT_MIN_LOW_SEPARATION = 10
+_DEFAULT_MIN_LOW_SEPARATION = 5
 _DEFAULT_ATR_PERIOD = 14
-_DEFAULT_MIN_HEIGHT_ATR = 2.0
+_DEFAULT_MIN_HEIGHT_ATR = 1.0
 # Candidate pairs are counted once under the first rule they fail, in this order.
 REJECTION_REASONS = (
     "no_pivot",
@@ -859,31 +859,31 @@ def main(argv: list[str] | None = None) -> int:
         "--pivot-order",
         type=int,
         default=_DEFAULT_PIVOT_ORDER,
-        help="bars on each side a low must be the minimum of (default: 5)",
+        help=f"bars on each side a low must be the minimum of (default: {_DEFAULT_PIVOT_ORDER})",
     )
     parser.add_argument(
         "--min-low-separation",
         type=int,
         default=_DEFAULT_MIN_LOW_SEPARATION,
-        help="minimum bars between the two lows (default: 10)",
+        help=f"minimum bars between the two lows (default: {_DEFAULT_MIN_LOW_SEPARATION})",
     )
     parser.add_argument(
         "--atr-period",
         type=int,
         default=_DEFAULT_ATR_PERIOD,
-        help="ATR true-range period at the right low (default: 14)",
+        help=f"ATR true-range period at the right low (default: {_DEFAULT_ATR_PERIOD})",
     )
     parser.add_argument(
         "--min-height-atr",
         type=float,
         default=_DEFAULT_MIN_HEIGHT_ATR,
-        help="minimum height as a multiple of ATR (default: 2)",
+        help=f"minimum height as a multiple of ATR (default: {_DEFAULT_MIN_HEIGHT_ATR})",
     )
     parser.add_argument(
         "--rim-tolerance",
         type=float,
         default=_DEFAULT_RIM_TOLERANCE,
-        help="maximum rim mismatch as a fraction of the left rim price",
+        help=f"maximum rim mismatch as a fraction of the left rim price (default: {_DEFAULT_RIM_TOLERANCE})",
     )
     parser.add_argument(
         "--sweep",

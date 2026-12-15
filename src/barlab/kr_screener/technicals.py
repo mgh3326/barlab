@@ -99,7 +99,7 @@ def technical_metrics(
     out: dict[str, Value] = {"price": price}
     for periods in (1, 5, 20, 50, 100, 200):
         if len(closes) > periods:
-            change = price / closes[-1 - periods] - Decimal("1.00000")
+            change = price / closes[-1 - periods] - 1
             out["ret_1d" if periods == 1 else f"rs_{periods}"] = (
                 change * 100 if periods == 1 else change
             )
@@ -107,7 +107,7 @@ def technical_metrics(
     for periods in (63, 126, 252):
         key = f"rs_{periods}"
         if key in metrics and len(closes) > periods:
-            out[key] = price / closes[-1 - periods] - Decimal("1.00000")
+            out[key] = price / closes[-1 - periods] - 1
     if len(closes) > 5:
         out["ret_5d"] = (price / closes[-6] - 1) * 100
         streak = 0

@@ -384,8 +384,9 @@ def test_preset_publication_parity(golden):
 @pytest.mark.parametrize(
     ("periods", "latest", "base", "expected"),
     [
-        (50, "122.00", "100.00", "0.22000"),
-        (20, "109.00", "100.00", "0.09000"),
+        (50, "122.0000000", "100.00", "0.22000"),
+        (20, "109.0000000", "100.00", "0.09000"),
+        (50, "122.00", "100.00", "0.22"),
     ],
 )
 def test_relative_strength_preserves_decimal_scale(periods, latest, base, expected):
@@ -397,6 +398,17 @@ def test_relative_strength_preserves_decimal_scale(periods, latest, base, expect
     actual = technical_metrics(trail, {f"rs_{periods}"})[f"rs_{periods}"]
 
     assert str(actual) == expected
+
+
+def test_one_day_return_uses_reference_decimal_scale():
+    trail = [
+        (Decimal("100.00"), None, None, None),
+        (Decimal("122.00"), None, None, None),
+    ]
+
+    actual = technical_metrics(trail, {"ret_1d"})["ret_1d"]
+
+    assert str(actual) == "22.00"
 
 
 def test_grade_publication_parity(golden):

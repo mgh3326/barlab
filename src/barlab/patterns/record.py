@@ -440,9 +440,10 @@ def detect(
     return detections, events, counts
 
 
-def _stat_rows(
-    detections: list[dict[str, Any]], *, market: str, timeframe: str
-) -> list[dict[str, Any]]:
+def _converted_by_kind(
+    detections: list[dict[str, Any]], *, market: str, cost_bps: int | None = None
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    """Completed detections per (kind, direction) with outcome and cost fields."""
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for item in detections:
         module, row = item["module"], item["row"]
@@ -453,40 +454,50 @@ def _stat_rows(
             continue
         key = mapped
         grouped[key].append({"module": module, **row})
+    bps = COST_BPS[market] if cost_bps is None else cost_bps
+    result: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for key, rows in grouped.items():
+        converted = []
+        for row in rows:
+            module = row.pop("module")
+            variants = _stop_variants(module, row)
+            entry = row.get("breakout_close")
+            tight, wide = variants["tight"], variants["wide"]
+            converted.append(
+                {
+                    "row": row,
+                    "positive": row.get("forward_return_20"),
+                    "baseline": row.get("baseline_return_20"),
+                    "hit_tight": tight["hit"] if tight else None,
+                    "rr_tight": tight["rr"] if tight else None,
+                    "hit_wide": wide["hit"] if wide else None,
+                    "rr_wide": wide["rr"] if wide else None,
+                    "cost_tight": _cost_r(
+                        bps,
+                        entry,
+                        tight["risk"] if tight else None,
+                    ),
+                    "cost_wide": _cost_r(
+                        bps,
+                        entry,
+                        wide["risk"] if wide else None,
+                    ),
+                }
+            )
+        result[key] = converted
+    return result
+
+
+def _stat_rows(
+    detections: list[dict[str, Any]], *, market: str, timeframe: str
+) -> list[dict[str, Any]]:
+    grouped = _converted_by_kind(detections, market=market)
     result = []
     for kind in KINDS:
         for direction in ("up", "down"):
-            rows = grouped[(kind, direction)]
-            converted = []
-            for row in rows:
-                module = row.pop("module")
-                variants = _stop_variants(module, row)
-                entry = row.get("breakout_close")
-                bps = COST_BPS[market]
-                tight, wide = variants["tight"], variants["wide"]
-                converted.append(
-                    {
-                        "row": row,
-                        "positive": row.get("forward_return_20"),
-                        "baseline": row.get("baseline_return_20"),
-                        "hit_tight": tight["hit"] if tight else None,
-                        "rr_tight": tight["rr"] if tight else None,
-                        "hit_wide": wide["hit"] if wide else None,
-                        "rr_wide": wide["rr"] if wide else None,
-                        "cost_tight": _cost_r(
-                            bps,
-                            entry,
-                            tight["risk"] if tight else None,
-                        ),
-                        "cost_wide": _cost_r(
-                            bps,
-                            entry,
-                            wide["risk"] if wide else None,
-                        ),
-                    }
-                )
-
-            result.append(_summarize(kind, direction, market, converted))
+            result.append(
+                _summarize(kind, direction, market, grouped.get((kind, direction), []))
+            )
     return result
 
 

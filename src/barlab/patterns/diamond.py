@@ -8,6 +8,7 @@ import sys
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
 import polars as pl
 
@@ -132,8 +133,12 @@ def _geometry(
     return _Diamond(tuple(peaks), tuple(troughs), kind, right_high, right_low)
 
 
+class _Boundaries(Protocol):
+    def boundaries(self, index: int) -> tuple[float, float]: ...
+
+
 def _outcomes(
-    diamond: _Diamond,
+    diamond: _Boundaries,
     bars: pl.DataFrame,
     index: int,
     sign: int,

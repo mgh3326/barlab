@@ -8,7 +8,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from barlab.screener_snapshots.pipeline import VALUE_COLUMNS
+from barlab.screener_snapshots.pipeline import VALUE_COLUMNS, quantize_row
 
 AT_PI_WRITE_DSN = "AT_PI_WRITE_DSN"
 
@@ -42,8 +42,8 @@ def bars_sql(market: str) -> str:
                    ) AS same_session_rank
             FROM public.{candles} AS c
             JOIN universe AS u ON {partition_join}
-            WHERE c.time >= $1 - interval '90 days'
-              AND c.time < $1
+            WHERE c.time >= $1::timestamptz - interval '90 days'
+              AND c.time < $1::timestamptz
         ), daily AS (
             SELECT *, row_number() OVER (
                 PARTITION BY symbol ORDER BY session_date DESC
@@ -105,6 +105,12 @@ def changed_rows(
     snapshots: list[dict[str, Any]],
     stored: dict[tuple[str, date], dict[str, Any]],
 ) -> list[dict[str, Any]]:
+    """Rows that differ from storage, quantized to the stored AT column scale.
+
+    Both sides compare quantized so sub-scale digits neither report as changes
+    nor churn writes; returned rows carry at-scale values for the upsert.
+    """
+
     def normalized(value: Any) -> Any:
         if isinstance(value, list):
             return value
@@ -114,12 +120,14 @@ def changed_rows(
 
     changed = []
     for row in snapshots:
+        rounded = quantize_row(row)
         prior = stored.get((row["symbol"], row["snapshot_date"]))
         if prior is None or any(
-            normalized(prior.get(column)) != normalized(row.get(column))
+            normalized(quantize_row(prior).get(column))
+            != normalized(rounded.get(column))
             for column in VALUE_COLUMNS
         ):
-            changed.append(row)
+            changed.append(rounded)
     return changed
 
 

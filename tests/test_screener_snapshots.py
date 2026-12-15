@@ -238,3 +238,139 @@ def test_upsert_column_set_matches_at_repository():
         assert column not in sql
     assert "computed_at = clock_timestamp()" in sql
     assert "updated_at = clock_timestamp()" in sql
+
+
+def test_bars_sql_casts_cutoff_to_timestamptz():
+    for market in ("kr", "us"):
+        sql = store.bars_sql(market)
+        assert "$1::timestamptz - interval '90 days'" in sql
+        assert "c.time < $1::timestamptz" in sql
+
+
+def test_quantize_value_matches_at_column_scales():
+    assert pipeline.quantize_value(
+        "change_rate", Decimal("0.9900990099009900990099009901")
+    ) == Decimal("0.9901")
+    assert pipeline.quantize_value("week_change_rate", Decimal("0.1461988")) == Decimal(
+        "0.1462"
+    )
+    assert pipeline.quantize_value("latest_close", Decimal("102")) == Decimal(
+        "102.000000"
+    )
+    assert pipeline.quantize_value("daily_turnover", Decimal("102000")) == Decimal(
+        "102000.00"
+    )
+    assert pipeline.quantize_value("market_cap", Decimal("123.456")) == Decimal(
+        "123.46"
+    )
+    # Half away from zero, like PostgreSQL numeric assignment.
+    assert pipeline.quantize_value("change_rate", Decimal("-47.77775")) == Decimal(
+        "-47.7778"
+    )
+    assert pipeline.quantize_value("consecutive_up_days", 3) == 3
+    assert pipeline.quantize_value("closes_window", [1.0]) == [1.0]
+    assert pipeline.quantize_value("change_rate", None) is None
+
+
+@aio
+async def test_compare_ignores_sub_scale_precision_differences():
+    raw = bars("AAPL", [100, 101, 102, 103, 104, 105], market="us", volume=10)
+    planned, _ = pipeline.build_snapshots("us", raw, today=DAY)
+    assert planned[0]["change_rate"] != Decimal("0.9615")
+    stored = dict(
+        planned[0],
+        latest_close=Decimal("105.000000"),
+        change_rate=Decimal("0.9615"),
+        week_change_rate=Decimal("3.9604"),
+        daily_turnover=Decimal("1050.00"),
+    )
+    reader = FakeConn(
+        bars_rows=[{"symbol": "AAPL", **row} for row in raw], stored_rows=[stored]
+    )
+
+    result = await run("us", DAY, compare=True, reader=reader)
+
+    assert result["match"] is True
+    assert result["differing"] == 0
+
+
+@aio
+async def test_compare_still_reports_value_differences_at_scale():
+    raw = bars("AAPL", [100, 101, 102, 103, 104, 105], market="us", volume=10)
+    planned, _ = pipeline.build_snapshots("us", raw, today=DAY)
+    stored = dict(pipeline.quantize_row(planned[0]), latest_close=Decimal("104.000000"))
+    reader = FakeConn(
+        bars_rows=[{"symbol": "AAPL", **row} for row in raw], stored_rows=[stored]
+    )
+
+    result = await run("us", DAY, compare=True, reader=reader)
+
+    assert result["match"] is False
+    assert result["differing"] == 1
+    assert result["differing_examples"][0]["fields"] == [
+        {
+            "field": "latest_close",
+            "stored": "104.000000",
+            "recomputed": "105.000000",
+        }
+    ]
+
+
+def test_changed_rows_ignores_sub_scale_and_returns_at_scale_rows():
+    raw = bars("AAPL", [100, 101, 102, 103, 104, 105], market="us", volume=10)
+    planned, _ = pipeline.build_snapshots("us", raw, today=DAY)
+    stored_row = dict(
+        planned[0],
+        latest_close=Decimal("105.000000"),
+        change_rate=Decimal("0.9615"),
+        week_change_rate=Decimal("3.9604"),
+        daily_turnover=Decimal("1050.00"),
+    )
+    stored = {("AAPL", DAY): stored_row}
+
+    assert store.changed_rows(planned, stored) == []
+
+    (changed,) = store.changed_rows(
+        planned, {("AAPL", DAY): dict(stored_row, latest_close=Decimal("104"))}
+    )
+    assert changed["latest_close"] == Decimal("105.000000")
+    assert changed["change_rate"] == Decimal("0.9615")
+    assert changed["daily_turnover"] == Decimal("1050.00")
+
+
+def test_us_wide_numeric_close_builds_exactly():
+    big = Decimal("123456789012345678901234567890.123456789012345")
+    raw = bars("AAPL", [10, 11, 12, 13, 14], market="us", volume=10)
+    raw[-1] = {**raw[-1], "close": big}
+
+    planned, _ = pipeline.build_snapshots("us", raw, today=DAY)
+
+    assert len(planned) == 1
+    assert planned[0]["latest_close"] == big
+    assert planned[0]["change_amount"] == big - Decimal(14)
+
+
+def test_quantize_value_handles_wide_values_beyond_default_context():
+    big = Decimal("123456789012345678901234567890.12345678901")
+
+    assert pipeline.quantize_value("latest_close", big) == Decimal(
+        "123456789012345678901234567890.123457"
+    )
+
+
+@aio
+async def test_compare_and_changed_rows_handle_wide_us_close():
+    big = Decimal("123456789012345678901234567890.123456789012345")
+    raw = bars("AAPL", [10, 11, 12, 13, 14], market="us", volume=10)
+    raw[-1] = {**raw[-1], "close": big}
+    planned, _ = pipeline.build_snapshots("us", raw, today=DAY)
+    stored = pipeline.quantize_row(planned[0])
+    reader = FakeConn(
+        bars_rows=[{"symbol": "AAPL", **row} for row in raw], stored_rows=[stored]
+    )
+
+    result = await run("us", DAY, compare=True, reader=reader)
+
+    assert result["match"] is True
+    assert result["differing"] == 0
+    assert store.changed_rows(planned, {("AAPL", DAY): stored}) == []

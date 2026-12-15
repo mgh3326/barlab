@@ -7,7 +7,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from .pipeline import VALUE_COLUMNS
+from .pipeline import VALUE_COLUMNS, quantize_row
 
 
 def _canon(value: Any) -> Any:
@@ -25,6 +25,12 @@ def diff_rows(
     stored: dict[tuple[str, date], dict[str, Any]],
 ) -> dict[str, Any]:
     expected = {(row["symbol"], row["snapshot_date"]): row for row in planned}
+    # Diff at the stored AT column scale: full-precision recomputed values are
+    # quantized first so sub-scale digits (change_rate ...777777 vs .7778) do
+    # not read as differences. Stored rows are quantized too so pre-fix
+    # full-precision rows compare on the same scale (idempotent at scale).
+    expected = {key: quantize_row(row) for key, row in expected.items()}
+    stored = {key: quantize_row(row) for key, row in stored.items()}
     missing = sorted(set(stored) - set(expected))
     extra = sorted(set(expected) - set(stored))
     differing: list[dict[str, Any]] = []

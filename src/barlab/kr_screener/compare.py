@@ -1,11 +1,46 @@
 """Compare a recomputed publication with the latest stored publication."""
 
+from decimal import Decimal, InvalidOperation
+
+
+def _decimal_value(value: object) -> Decimal | None:
+    if isinstance(value, Decimal):
+        return value
+    if isinstance(value, str):
+        try:
+            return Decimal(value)
+        except InvalidOperation:
+            pass
+    return None
+
+
+def _metric_values_equal(expected: object, stored: object) -> bool:
+    if not isinstance(expected, dict) or not isinstance(stored, dict):
+        return type(expected) is type(stored) and expected == stored
+    if expected.keys() != stored.keys():
+        return False
+    for key, computed in expected.items():
+        persisted = stored[key]
+        computed_decimal = _decimal_value(computed)
+        stored_decimal = _decimal_value(persisted)
+        if computed_decimal is not None and stored_decimal is not None:
+            if computed_decimal != stored_decimal:
+                return False
+        elif type(computed) is not type(persisted) or computed != persisted:
+            return False
+    return True
+
 
 def _fields(expected: dict, stored: dict) -> dict:
     return {
         key: {"computed": expected.get(key), "stored": stored.get(key)}
         for key in sorted(expected.keys() | stored.keys())
-        if expected.get(key) != stored.get(key) or (key in expected) != (key in stored)
+        if (
+            not _metric_values_equal(expected.get(key), stored.get(key))
+            if key == "metric_values"
+            else expected.get(key) != stored.get(key)
+        )
+        or (key in expected) != (key in stored)
     }
 
 

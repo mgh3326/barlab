@@ -11,6 +11,7 @@ import pytest
 
 from barlab.kr_screener import cli, inputs, store
 from barlab.kr_screener.catalog import PRESETS
+from barlab.kr_screener.compare import diff_publication
 from barlab.kr_screener.evaluation import evaluate
 from barlab.kr_screener.technicals import technical_metrics
 from barlab.session import KST
@@ -536,6 +537,33 @@ def test_compare_reads_latest_cutoff_and_reports_exact_text(
     changed = json.loads(capsys.readouterr().out)["runs"]["low_per_high_roe"]
     assert changed["differing"]
     assert changed["header"] == {}
+
+
+@pytest.mark.parametrize(
+    ("computed", "stored", "match"),
+    [
+        ("0.22", "0.22000", True),
+        ("100", "100.0000", True),
+        ("0.22", "0.23", False),
+        (True, "true", False),
+        (None, "0", False),
+    ],
+)
+def test_compare_compares_decimal_metric_values_by_value(computed, stored, match):
+    result = diff_publication(
+        {"rows": [{"symbol": "x", "metric_values": {"metric": computed}}]},
+        {
+            "id": "stored",
+            "rows": [{"symbol": "x", "metric_values": {"metric": stored}}],
+        },
+    )
+
+    assert result["match"] is match
+    if not match:
+        assert result["differing"]["x"]["metric_values"] == {
+            "computed": {"metric": computed},
+            "stored": {"metric": stored},
+        }
 
 
 def test_publish_one_insert_transaction_per_batch(monkeypatch, capsys, golden):

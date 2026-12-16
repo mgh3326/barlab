@@ -18,11 +18,15 @@ def archive_fixture(root: Path):
     shard = Shard("USDT", "BTCUSDT", "2020-12")
     path = root / shard.key
     path.parent.mkdir(parents=True)
-    start = datetime(2020, 12, 1, tzinfo=UTC)
+    start = datetime(2020, 12, 9, tzinfo=UTC)
     rows = []
-    for minute in range(120):
+    for minute in range(60 * 60):
         timestamp = int((start + timedelta(minutes=minute)).timestamp() * 1000)
-        rows.append(f"{timestamp},100,101,99,100,1,{timestamp + 59999},100,1,0,0,0\n")
+        price = 100 if minute < 60 else 104 if minute < 120 else 110
+        rows.append(
+            f"{timestamp},{price},{price + 1},{price - 1},{price},1,"
+            f"{timestamp + 59999},{price},1,0,0,0\n"
+        )
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("bars.csv", "".join(rows))
     record = {
@@ -151,14 +155,14 @@ def test_archive_snapshot_and_missing_minute(tmp_path):
     assert inventory["symbols"] == [
         {
             "symbol": "BTCUSDT",
-            "first_bar": "2020-12-01T00:00:00+00:00",
-            "last_bar": "2020-12-01T01:59:00+00:00",
+            "first_bar": "2020-12-09T00:00:00+00:00",
+            "last_bar": "2020-12-11T11:59:00+00:00",
         }
     ]
     minutes = study.read_shard(tmp_path, records[0])
-    assert study._aggregate(minutes, "1h", 60).height == 2
-    missing = minutes.filter(pl.col("time") != datetime(2020, 12, 1, 0, 30, tzinfo=UTC))
-    assert study._aggregate(missing, "1h", 60).height == 1
+    assert study._aggregate(minutes, "1h", 60).height == 60
+    missing = minutes.filter(pl.col("time") != datetime(2020, 12, 9, 0, 30, tzinfo=UTC))
+    assert study._aggregate(missing, "1h", 60).height == 59
 
 
 def test_cli_smoke_on_offline_archive(tmp_path):
@@ -182,6 +186,10 @@ def test_cli_smoke_on_offline_archive(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert (output / "dev/outcomes.parquet").is_file()
+    outcomes = pl.read_parquet(output / "dev/outcomes.parquet")
+    assert outcomes.filter(pl.col("outcome_status") == "closed").height > 0
+    entered = outcomes.filter(pl.col("entry_at").is_not_null())
+    assert (entered["entry_at"] >= entered["available_at"]).all()
     summary = (output / "dev/summary.md").read_text()
     assert "trend_structure_1d" in summary and "no TEST verdict" in summary
     assert "TEST verdict:" not in summary

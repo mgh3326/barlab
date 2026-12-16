@@ -165,6 +165,23 @@ def test_archive_snapshot_and_missing_minute(tmp_path):
     assert study._aggregate(missing, "1h", 60).height == 59
 
 
+def test_dev_reader_never_opens_later_window_shards(tmp_path, monkeypatch):
+    record = archive_fixture(tmp_path)
+    later = dict(record, period="2026-07", path="binance/klines_1m/BTCUSDT/2026-07.zip")
+    opened = []
+    reader = study.read_shard
+
+    def tracked(root, shard):
+        opened.append(shard["period"])
+        if shard["period"] == "2026-07":
+            pytest.fail("opened a TEST shard during DEV")
+        return reader(root, shard)
+
+    monkeypatch.setattr(study, "read_shard", tracked)
+    study._hours_for_symbol(tmp_path, [record, later], "BTCUSDT", "dev")
+    assert opened == ["2020-12"]
+
+
 def test_cli_smoke_on_offline_archive(tmp_path):
     root, output = tmp_path / "archive", tmp_path / "runs"
     archive_fixture(root)

@@ -96,6 +96,7 @@ _INTERVALS = {
     "1h": (timedelta(hours=1), "1h", "0h"),
     "4h": (timedelta(hours=4), "4h", None),
     "1d": (timedelta(days=1), "1d", None),
+    "1w": (timedelta(days=7), "1w", None),
 }
 
 

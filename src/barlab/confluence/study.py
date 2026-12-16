@@ -467,24 +467,38 @@ def statistics(
                     f"{tf}: {unknown} events have unknown {trend} or zone context."
                 )
                 if population == "primary triggers" and trend == "trend_structure_1d":
-                    baseline = []
-                    for synthetic in null_frames:
-                        cell = synthetic.filter(
-                            (pl.col("tf") == tf)
-                            & pl.col("evidence_type").is_in(list(events.EVIDENCE_TYPES))
-                            & (pl.col(column) == "B3")
-                            & (pl.col("outcome_status") == "closed")
-                        )
-                        if cell.height:
-                            baseline.append(cell["net_r"].mean())
                     tstat = null.t_statistic(sum(b3) / len(b3) if b3 else None, b3)
-                    notes.append(
-                        f"{tf} B3: t={_fmt(tstat)}; synthetic n={len(baseline)}, mean={_fmt(float(np.mean(baseline)) if baseline else None)}, p5={_fmt(null.percentile(baseline, 0.05))}, p95={_fmt(null.percentile(baseline, 0.95))}."
-                    )
+                    notes.append(f"{tf} B3: t={_fmt(tstat)}.")
                     if window == "test":
                         verdict = test_verdict(b0, b3, intervals, tstat, line)
                         notes.append(f"{tf} TEST verdict: **{verdict}**.")
             lines.extend(["", *notes, ""])
+            if population == "primary triggers" and trend == "trend_structure_1d":
+                lines += [
+                    "Synthetic null baseline (mean net R across available seeds):",
+                    "",
+                    "| tf | bucket | seeds | mean | p5 | p95 |",
+                    "|---|---|---:|---:|---:|---:|",
+                ]
+                for tf in TF:
+                    for bucket in ("B0", "B1", "B2", "B3"):
+                        baseline = []
+                        for synthetic in null_frames:
+                            cell = synthetic.filter(
+                                (pl.col("tf") == tf)
+                                & pl.col("evidence_type").is_in(
+                                    list(events.EVIDENCE_TYPES)
+                                )
+                                & (pl.col(column) == bucket)
+                                & (pl.col("outcome_status") == "closed")
+                            )
+                            if cell.height:
+                                baseline.append(cell["net_r"].mean())
+                        mean = float(np.mean(baseline)) if baseline else None
+                        lines.append(
+                            f"| {tf} | {bucket} | {len(baseline)} | {_fmt(mean)} | {_fmt(null.percentile(baseline, 0.05))} | {_fmt(null.percentile(baseline, 0.95))} |"
+                        )
+                lines.append("")
     return "\n".join(lines) + "\n"
 
 

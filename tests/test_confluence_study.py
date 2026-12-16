@@ -252,6 +252,12 @@ def test_cli_smoke_on_offline_archive(tmp_path):
     assert "TEST verdict:" not in summary
     table = summary.split("### trend_structure_1d", 1)[1].strip().split("\n\n", 1)[0]
     assert "| 1h | B3 |" in table and "| 4h | B3 |" in table
+    baseline = summary.split("Synthetic null baseline", 1)[1].split(
+        "### trend_sma_1d", 1
+    )[0]
+    for tf in ("1h", "4h"):
+        for bucket in ("B0", "B1", "B2", "B3"):
+            assert f"| {tf} | {bucket} |" in baseline
 
 
 def test_week_bootstrap_does_not_hide_resamples_with_empty_buckets():

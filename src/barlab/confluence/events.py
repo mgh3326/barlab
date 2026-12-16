@@ -30,7 +30,7 @@ from barlab.patterns import (
     flag_pennant,
     head_shoulders,
 )
-from barlab.session import ET
+from barlab.session import ET, KST
 
 from .detectors import (
     Bar,
@@ -814,7 +814,7 @@ def _resample_all(
 async def run(args: argparse.Namespace, *, minute_loader: MinuteLoader) -> int:
     if args.end < args.start:
         raise ValueError("--to는 --from보다 빠를 수 없습니다")
-    timezone = ET if args.market == "us" else UTC
+    timezone = {"crypto": UTC, "kr": KST, "us": ET}[args.market]
     start = datetime.combine(args.start, time.min, timezone).astimezone(UTC)
     end = datetime.combine(args.end + timedelta(days=1), time.min, timezone).astimezone(
         UTC
@@ -824,8 +824,11 @@ async def run(args: argparse.Namespace, *, minute_loader: MinuteLoader) -> int:
     ).astimezone(UTC)
     if args.market == "us":
         _validate_us_window(input_start, end)
-    minute_bars = await minute_loader(args.market, args.symbols, input_start, end)
-    closed_through = min(end, datetime.now(UTC)) if args.market == "us" else None
+    # Silence after a session ends is normal. Use the same time bound for
+    # the minute read and bucket closure so an open bucket cannot slip in.
+    closed_through = min(end, datetime.now(UTC)) if args.market != "crypto" else None
+    read_end = closed_through if closed_through is not None else end
+    minute_bars = await minute_loader(args.market, args.symbols, input_start, read_end)
     bars_by_tf = _resample_all(
         minute_bars,
         market=args.market,

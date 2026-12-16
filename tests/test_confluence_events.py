@@ -717,3 +717,54 @@ def test_us_cli_includes_last_session_without_reading_future_minutes(tmp_path):
     assert calls == [("us", ("X",), end)]
     daily_gap = pl.read_parquet(out).filter(pl.col("evidence_type") == "fvg")
     assert daily_gap["decision_at"].to_list() == [end]
+
+
+def test_kr_cli_includes_closed_final_session_without_next_session_minutes(tmp_path):
+    kst = ZoneInfo("Asia/Seoul")
+    calls = []
+
+    async def fixture_loader(market, symbols, start, end):
+        calls.append((market, symbols, end))
+        stamps = [
+            (datetime(2023, 12, 29, 9, tzinfo=kst), 100.0),
+            (datetime(2024, 1, 1, 9, tzinfo=kst), 100.0),
+            (datetime(2024, 1, 2, 9, tzinfo=kst), 100.0),
+            (datetime(2024, 1, 2, 15, 29, tzinfo=kst), 100.0),
+            (datetime(2024, 1, 3, 9, tzinfo=kst), 110.0),
+            (datetime(2024, 1, 3, 15, 29, tzinfo=kst), 110.0),
+        ]
+        return canonical_frame(
+            [
+                (stamp.astimezone(UTC), price, price + 1, price - 1, price)
+                for stamp, price in stamps
+            ]
+        )
+
+    out = tmp_path / "events.parquet"
+    assert (
+        main(
+            [
+                "--market",
+                "kr",
+                "--symbols",
+                "X",
+                "--tf",
+                "1d,4h",
+                "--from",
+                "2024-01-01",
+                "--to",
+                "2024-01-03",
+                "--out",
+                str(out),
+            ],
+            minute_loader=fixture_loader,
+        )
+        == 0
+    )
+
+    daily_end = datetime(2024, 1, 4, tzinfo=kst).astimezone(UTC)
+    afternoon_end = datetime(2024, 1, 3, 16, tzinfo=kst).astimezone(UTC)
+    gaps = pl.read_parquet(out).filter(pl.col("evidence_type") == "fvg")
+    assert ("1d", daily_end) in gaps.select("tf", "decision_at").rows()
+    assert ("4h", afternoon_end) in gaps.select("tf", "decision_at").rows()
+    assert calls == [("kr", ("X",), daily_end)]

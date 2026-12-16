@@ -1,0 +1,83 @@
+{
+  "archive_snapshot_sha256": "e7cd4ec524ad4b96b8478292fd9398bc6b8b9fa69be0c8d4a4d7f925188d89b1",
+  "format": "barlab-confluence-dataset/v1",
+  "source": "Binance USDT spot minute-store archive snapshot through 2026-06-30 UTC",
+  "symbols": [
+    {
+      "first_bar": "2018-04-17T04:02:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "ADAUSDT"
+    },
+    {
+      "first_bar": "2020-09-22T06:30:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "AVAXUSDT"
+    },
+    {
+      "first_bar": "2019-11-28T10:00:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "BCHUSDT"
+    },
+    {
+      "first_bar": "2017-11-06T03:54:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "BNBUSDT"
+    },
+    {
+      "first_bar": "2017-08-17T04:00:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "BTCUSDT"
+    },
+    {
+      "first_bar": "2019-07-05T12:00:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "DOGEUSDT"
+    },
+    {
+      "first_bar": "2020-08-18T23:00:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "DOTUSDT"
+    },
+    {
+      "first_bar": "2017-08-17T04:00:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "ETHUSDT"
+    },
+    {
+      "first_bar": "2019-01-16T10:00:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "LINKUSDT"
+    },
+    {
+      "first_bar": "2017-12-13T03:32:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "LTCUSDT"
+    },
+    {
+      "first_bar": "2020-08-11T06:00:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "SOLUSDT"
+    },
+    {
+      "first_bar": "2023-05-03T12:00:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "SUIUSDT"
+    },
+    {
+      "first_bar": "2024-08-08T10:00:00+00:00",
+      "last_bar": "2026-06-30T02:59:00+00:00",
+      "symbol": "TONUSDT"
+    },
+    {
+      "first_bar": "2018-06-11T11:30:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "TRXUSDT"
+    },
+    {
+      "first_bar": "2018-05-04T08:11:00+00:00",
+      "last_bar": "2026-06-30T23:59:00+00:00",
+      "symbol": "XRPUSDT"
+    }
+  ],
+  "universe_coverage": "archive snapshot; delisted coverage not independently established"
+}

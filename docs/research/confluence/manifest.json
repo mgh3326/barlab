@@ -1,0 +1,155 @@
+{
+  "calendar": {
+    "crypto": "24/7"
+  },
+  "candidate_policies": [
+    {
+      "description": "Trigger with neither trend agreement nor zone membership",
+      "id": "B0"
+    },
+    {
+      "description": "Trigger with trend agreement only",
+      "id": "B1"
+    },
+    {
+      "description": "Trigger with zone membership only",
+      "id": "B2"
+    },
+    {
+      "description": "Trigger with trend agreement and zone membership",
+      "id": "B3"
+    }
+  ],
+  "costs_fills": {
+    "cost_table": "25 bps round trip of entry notional; fixed across all symbols and windows",
+    "fill_models": [
+      "entry at first eligible open; stop touch before target; gap-through stop at open; T1 half then break-even; T2 or 48-bar deadline"
+    ]
+  },
+  "cumulative_k": {
+    "prior_k": 0,
+    "source": "registry"
+  },
+  "features": [
+    {
+      "available_at": "event available_at, after the confirming bar closes",
+      "name": "trigger event, direction and invalidation"
+    },
+    {
+      "available_at": "at the latest closed higher-timeframe bar before the event",
+      "name": "trend_structure_1d, trend_sma_1d, trend_structure_1w, trend_sma_1w"
+    },
+    {
+      "available_at": "at the event decision using an available, uninvalidated zone",
+      "name": "in_htf_zone"
+    }
+  ],
+  "hashes": {
+    "code_sha": "4489012deb194e7a69ddfa13dcd35c29530f7e19",
+    "cost_table_sha256": "07115e830dc04b3a2d3be295ee606028cb44c31cb635a4690ca7627b2d5bafb1",
+    "dataset_manifest": {
+      "snapshot_sha256": "301e6e872f6e90c0846aca17376d96ae20a10a732822c49d0c37f40daa1497fb"
+    },
+    "evaluation_contract_sha256": "ba0ac1ee225ac29653e34791bfc3474053da7d33792b53be198b639f1e258311",
+    "policy_content_sha256": "3f3e5abea806b872a3a5f835b295b1305675038b786f8379ce59aba6ac17b9a2",
+    "policy_version": "auto_trader 83c6ce8 experiment-split-leakage-rules",
+    "prereg_sha256": "05c77af055b2ced06e160e7d7b03c14caad6f8e52acc2da355f51cabebebe2a4"
+  },
+  "hypothesis_id": "H-confluence-9258",
+  "labels": [
+    {
+      "definition": "Entry at first eligible open, stop/T1/T2/deadline and 25 bps round trip as in PREREG",
+      "horizon_sessions": 8,
+      "name": "net_r"
+    }
+  ],
+  "manifest_format": "experiment-manifest/v1",
+  "markets": [
+    "crypto"
+  ],
+  "metrics": {
+    "alpha": "0.05",
+    "delta_min": "0.10",
+    "family": [
+      "B0",
+      "B1",
+      "B2",
+      "B3",
+      "1h",
+      "4h"
+    ],
+    "primary": "B3 mean net R and B3 minus B0 by timeframe, trend_structure_1d",
+    "secondary": [
+      "T1/T2 hit rates",
+      "trend_sma_1d",
+      "trend_structure_1w",
+      "trend_sma_1w",
+      "pattern events",
+      "block-bootstrap synthetic baseline"
+    ]
+  },
+  "question": "Do aligned trend and zone triggers have higher net R after costs than triggers with neither?",
+  "seeds": [
+    9258,
+    925800,
+    925801,
+    925802,
+    925803,
+    925804,
+    925805,
+    925806,
+    925807,
+    925808,
+    925809,
+    925810,
+    925811,
+    925812,
+    925813,
+    925814,
+    925815,
+    925816,
+    925817,
+    925818,
+    925819
+  ],
+  "splits": {
+    "folds": [
+      {
+        "train": [
+          "2020-12-01",
+          "2024-03-31"
+        ],
+        "validate": [
+          "2024-04-01",
+          "2026-06-30"
+        ]
+      }
+    ],
+    "gap_sessions": 8,
+    "purge_sessions": 8,
+    "rules_doc": "docs/research/experiment-split-leakage-rules.md",
+    "scheme": "fixed common-date dev, reused validation and sealed test; separate in-window context",
+    "test": {
+      "exposure_audit": "Owner design declares this window sealed; no TEST bar was read in this study before sealing.",
+      "kind": "sealed_period",
+      "period": [
+        "2026-07-01",
+        "2026-12-31"
+      ],
+      "seal_rule": "Require matching sealed manifest hash, registry look, and UTC date on or after 2027-01-02."
+    }
+  },
+  "status": "draft",
+  "stopping_rules": [
+    "Never read TEST bars before the sealed manifest, matching hash and 2027-01-02 UTC.",
+    "A test look requires registry recording by the registry owner.",
+    "Undefined context, incomplete outcomes and missing bars are counted and excluded."
+  ],
+  "title": "Crypto higher-timeframe trend and zone confluence",
+  "tuning_budget": {
+    "max_configurations": 12,
+    "notes": "Used: 1 configuration, the PREREG rule table.",
+    "search": "No search; one fixed configuration listed in PREREG."
+  },
+  "version": 1
+}

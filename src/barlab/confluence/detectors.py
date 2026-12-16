@@ -602,9 +602,44 @@ def detect_level_events(
 
     breakout_state: dict[int, dict[str, object]] = {}
     active: list[LevelZone] = []
+    pivots_by_confirmation = iter(pivots)
+    next_pivot = next(pivots_by_confirmation, None)
+    latest_pivots: dict[bool, Pivot] = {}
     for index, row in enumerate(rows):
         decision_at = row.time + bar_width
         active.extend(activated_at.get(index, []))
+        while next_pivot is not None and next_pivot.confirmed_index <= index:
+            latest_pivots[next_pivot.is_high] = next_pivot
+            next_pivot = next(pivots_by_confirmation, None)
+
+        for is_high, pivot in latest_pivots.items():
+            extreme = row.high if is_high else row.low
+            swept = (
+                extreme > pivot.price > row.close if is_high
+                else extreme < pivot.price < row.close
+            )
+            if not swept:
+                continue
+            side = "resistance" if is_high else "support"
+            if any(
+                level.side == side and level.zone_lo <= pivot.price <= level.zone_hi
+                for level in active
+            ):
+                continue
+            events.append(
+                _base_event(
+                    symbol=symbol,
+                    market=market,
+                    tf=tf,
+                    evidence_type="sweep",
+                    direction="bear" if is_high else "bull",
+                    decision_at=decision_at,
+                    zone_lo=pivot.price,
+                    zone_hi=pivot.price,
+                    invalidation=extreme,
+                    detector="pivot_sweep",
+                )
+            )
         for level in active:
             support = level.side == "support"
             direction = "bull" if support else "bear"

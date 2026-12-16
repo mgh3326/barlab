@@ -641,7 +641,9 @@ def detect_patterns_detailed(
             )
     if not include_rejected:
         rows = [row for row in rows if row.get("state") != "rejected_too_small"]
-    if include_outcomes and any(row.get("forward_return_20") is not None for row in rows):
+    if include_outcomes and any(
+        row.get("forward_return_20") is not None for row in rows
+    ):
         series = _symbol_series(canonical, need_values=min_average_value > 0)
         baselines = {}
         for row in rows:

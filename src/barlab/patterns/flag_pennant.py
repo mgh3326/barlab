@@ -299,7 +299,16 @@ def _scan(
                     average is not None and average >= min_average_value
                 ):
                     records.append(
-                        _record(pole, shape, bars, times, closes, index, state, include_outcomes)
+                        _record(
+                            pole,
+                            shape,
+                            bars,
+                            times,
+                            closes,
+                            index,
+                            state,
+                            include_outcomes,
+                        )
                     )
                 if state == "completed":
                     used_through = index
@@ -358,7 +367,9 @@ def detect_patterns_detailed(
         skipped.discard(symbol)
         rows.extend(
             {"symbol": symbol, "timeframe": timeframe, **record}
-            for record in _scan(group, min_average_value, include_rejected, include_outcomes)
+            for record in _scan(
+                group, min_average_value, include_rejected, include_outcomes
+            )
         )
     baselines = {}
     if include_outcomes and rows:

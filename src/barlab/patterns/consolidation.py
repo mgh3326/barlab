@@ -341,10 +341,14 @@ def detect_patterns_detailed(
         skipped.discard(symbol)
         rows.extend(
             {"symbol": symbol, "timeframe": timeframe, **record}
-            for record in _scan(group, min_average_value, include_rejected, include_outcomes)
+            for record in _scan(
+                group, min_average_value, include_rejected, include_outcomes
+            )
         )
 
-    if include_outcomes and any(row.get("forward_return_20") is not None for row in rows):
+    if include_outcomes and any(
+        row.get("forward_return_20") is not None for row in rows
+    ):
         series = _symbol_series(canonical, need_values=min_average_value > 0)
         baselines = {}
         for row in rows:

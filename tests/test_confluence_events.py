@@ -104,12 +104,24 @@ def test_pattern_detectors_are_adapted_without_outcome_fields(monkeypatch):
 
     frames = []
     closes, highs, lows = test_cup_handle._series()
-    frames.append(test_cup_handle._frame(closes, highs, lows).with_columns(pl.lit("CUP").alias("symbol")))
+    frames.append(
+        test_cup_handle._frame(closes, highs, lows).with_columns(
+            pl.lit("CUP").alias("symbol")
+        )
+    )
     frames.append(test_diamond._bars().with_columns(pl.lit("DIA").alias("symbol")))
-    frames.append(test_head_shoulders._bars().with_columns(pl.lit("HS").alias("symbol")))
-    frames.append(test_flag_pennant._bars("flag").with_columns(pl.lit("FLAG").alias("symbol")))
-    frames.append(test_consolidation._bars(0, 0.8, 1).with_columns(pl.lit("CONS").alias("symbol")))
-    frames.append(test_double_top_bottom._bars().with_columns(pl.lit("DBL").alias("symbol")))
+    frames.append(
+        test_head_shoulders._bars().with_columns(pl.lit("HS").alias("symbol"))
+    )
+    frames.append(
+        test_flag_pennant._bars("flag").with_columns(pl.lit("FLAG").alias("symbol"))
+    )
+    frames.append(
+        test_consolidation._bars(0, 0.8, 1).with_columns(pl.lit("CONS").alias("symbol"))
+    )
+    frames.append(
+        test_double_top_bottom._bars().with_columns(pl.lit("DBL").alias("symbol"))
+    )
     bars = pl.concat(frames, how="diagonal_relaxed")
 
     events, retest_sources = detect_pattern_events(bars, market="crypto", tf="1d")
@@ -175,26 +187,30 @@ def test_schema_directions_causal_timestamps_and_no_outcome_columns():
         for token in ("outcome", "forward", "return", "expectancy", "net_r")
     )
     assert set(out["evidence_type"]).issubset(
-        EVIDENCE_TYPES | {f"pattern:{name}" for name in [
-            "cup_handle",
-            "inverse_cup_handle",
-            "diamond_top",
-            "diamond_bottom",
-            "head_shoulders",
-            "inverse_head_shoulders",
-            "ascending_triangle",
-            "descending_triangle",
-            "symmetric_triangle",
-            "rising_wedge",
-            "falling_wedge",
-            "rectangle",
-            "bull_flag",
-            "bear_flag",
-            "bull_pennant",
-            "bear_pennant",
-            "double_top",
-            "double_bottom",
-        ]}
+        EVIDENCE_TYPES
+        | {
+            f"pattern:{name}"
+            for name in [
+                "cup_handle",
+                "inverse_cup_handle",
+                "diamond_top",
+                "diamond_bottom",
+                "head_shoulders",
+                "inverse_head_shoulders",
+                "ascending_triangle",
+                "descending_triangle",
+                "symmetric_triangle",
+                "rising_wedge",
+                "falling_wedge",
+                "rectangle",
+                "bull_flag",
+                "bear_flag",
+                "bull_pennant",
+                "bear_pennant",
+                "double_top",
+                "double_bottom",
+            ]
+        }
     )
     assert set(out["direction"]) <= {"bull", "bear"}
     assert (out["available_at"] >= out["decision_at"]).all()
@@ -283,10 +299,14 @@ def test_in_htf_zone_respects_zone_activation_and_invalidation_close():
         invalidated_time,
     ]
     events = _events_frame([event_row(decision) for decision in decisions])
-    hourly = canonical_frame([
-        (decision - timedelta(hours=1), close, close, close, close)
-        for decision, close in zip(decisions, (100.0, 100.0, 106.0, 100.0), strict=True)
-    ])
+    hourly = canonical_frame(
+        [
+            (decision - timedelta(hours=1), close, close, close, close)
+            for decision, close in zip(
+                decisions, (100.0, 100.0, 106.0, 100.0), strict=True
+            )
+        ]
+    )
     zone = {
         "symbol": "X",
         "tf": "1d",
@@ -402,7 +422,8 @@ def test_us_sealed_window_aborts_before_any_loader_or_db_call(tmp_path):
                 "us",
                 ("AAPL",),
                 datetime.combine(SEALED_START, datetime.min.time(), UTC),
-                datetime.combine(SEALED_START, datetime.min.time(), UTC) + timedelta(days=1),
+                datetime.combine(SEALED_START, datetime.min.time(), UTC)
+                + timedelta(days=1),
             )
         )
 
@@ -410,10 +431,12 @@ def test_us_sealed_window_aborts_before_any_loader_or_db_call(tmp_path):
 @pytest.mark.parametrize("market,offset", [("crypto", 0), ("kr", -9)])
 def test_resample_drops_open_week_and_aligns_to_market_midnight(market, offset):
     start = START + timedelta(hours=offset)
-    minute_bars = canonical_frame([
-        (start, 100, 101, 99, 100),
-        (start + timedelta(days=7), 100, 151, 99, 150),
-    ])
+    minute_bars = canonical_frame(
+        [
+            (start, 100, 101, 99, 100),
+            (start + timedelta(days=7), 100, 151, 99, 150),
+        ]
+    )
     weekly = _resample_all(minute_bars, market=market, output_tfs=("4h",))["1w"]
     assert weekly.select("time", "close").rows() == [(start, 100.0)]
 
@@ -428,10 +451,26 @@ def test_last_closed_bar_is_included_in_requested_date(tmp_path):
         return canonical_frame(rows)
 
     out = tmp_path / "events.parquet"
-    assert main([
-        "--market", "crypto", "--symbols", "X", "--tf", "1h,4h",
-        "--from", "2024-01-01", "--to", "2024-01-01", "--out", str(out),
-    ], minute_loader=fixture_loader) == 0
+    assert (
+        main(
+            [
+                "--market",
+                "crypto",
+                "--symbols",
+                "X",
+                "--tf",
+                "1h,4h",
+                "--from",
+                "2024-01-01",
+                "--to",
+                "2024-01-01",
+                "--out",
+                str(out),
+            ],
+            minute_loader=fixture_loader,
+        )
+        == 0
+    )
     events = pl.read_parquet(out).filter(pl.col("evidence_type") == "fvg")
     assert events["decision_at"].to_list() == [START + timedelta(days=1)]
 
@@ -444,13 +483,17 @@ def test_double_bottom_waits_for_the_right_pivot_bars():
     right = base.height - len(swings["eve"]) + swings["eve"].index(100)
     first_break = right + 1
     confirmation = right + 5
-    bars = base.with_row_index("index").with_columns(
-        pl.when(pl.col("index") >= first_break)
-        .then(115)
-        .otherwise(pl.col(column))
-        .alias(column)
-        for column in ("open", "high", "close")
-    ).drop("index")
+    bars = (
+        base.with_row_index("index")
+        .with_columns(
+            pl.when(pl.col("index") >= first_break)
+            .then(115)
+            .otherwise(pl.col(column))
+            .alias(column)
+            for column in ("open", "high", "close")
+        )
+        .drop("index")
+    )
 
     def detections(length):
         return detect_patterns_detailed(
@@ -472,7 +515,9 @@ def test_structure_evidence_is_reproducible_from_each_closed_prefix():
     assert full
     for index, moment in enumerate(bars["time"], 1):
         bar_close = moment + timedelta(hours=1)
-        actual = detect_timeframe_events(bars.head(index), market="crypto", tf="1h").events
+        actual = detect_timeframe_events(
+            bars.head(index), market="crypto", tf="1h"
+        ).events
         assert actual == [event for event in full if event["available_at"] <= bar_close]
 
 
@@ -480,10 +525,12 @@ def test_weekly_trend_appears_at_the_close_for_4h_events():
     week_end = START + timedelta(days=7)
     weekly = canonical_frame([(START, 100, 101, 99, 100)])
     daily = pl.DataFrame(schema=BAR_SCHEMA)
-    events = _events_frame([
-        event_row(week_end - timedelta(hours=4), tf="4h"),
-        event_row(week_end, tf="4h"),
-    ])
+    events = _events_frame(
+        [
+            event_row(week_end - timedelta(hours=4), tf="4h"),
+            event_row(week_end, tf="4h"),
+        ]
+    )
     joined = add_higher_timeframe_context(
         events, bars_by_tf={"1d": daily, "1w": weekly}, zones=[]
     )

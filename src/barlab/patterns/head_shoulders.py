@@ -166,7 +166,9 @@ def _record(
         record[f"{name}_date"] = times[swing.index]
         record[f"{name}_price"] = swing.price
     if forming:
-        return record | ({"forward_return_20_reason": "not_completed"} if include_outcomes else {})
+        return record | (
+            {"forward_return_20_reason": "not_completed"} if include_outcomes else {}
+        )
 
     close = closes[index]
     record.update(breakout_date=times[index], breakout_close=close)
@@ -310,7 +312,13 @@ def detect_patterns_detailed(
             rows.extend(
                 {"symbol": symbol, "timeframe": timeframe, **record}
                 for record in _scan(
-                    group, kind, direction, sign, min_average_value, include_rejected, include_outcomes
+                    group,
+                    kind,
+                    direction,
+                    sign,
+                    min_average_value,
+                    include_rejected,
+                    include_outcomes,
                 )
             )
 

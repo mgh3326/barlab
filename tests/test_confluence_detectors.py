@@ -23,7 +23,13 @@ def make_rows(lows, highs=None, closes=None, opens=None):
     closes = closes or [low + 1.5 for low in lows]
     opens = opens or closes[:]
     return [
-        Bar(START + timedelta(hours=index), opens[index], highs[index], lows[index], closes[index])
+        Bar(
+            START + timedelta(hours=index),
+            opens[index],
+            highs[index],
+            lows[index],
+            closes[index],
+        )
         for index in range(count)
     ]
 
@@ -78,15 +84,15 @@ def resistance_level_rows():
 
 def test_level_touch_positive_negative_boundary_and_confirmation_time():
     rows = support_level_rows()
-    result = detect_level_events(
-        "X", rows, market="crypto", tf="1h", bar_width=WIDTH
-    )
+    result = detect_level_events("X", rows, market="crypto", tf="1h", bar_width=WIDTH)
     assert len(result.zones) == 1
     zone = result.zones[0]
     activation_close = rows[22].time + WIDTH
     assert zone["available_at"] == activation_close
 
-    touches = [event for event in result.events if event["evidence_type"] == "level_touch"]
+    touches = [
+        event for event in result.events if event["evidence_type"] == "level_touch"
+    ]
     assert len(touches) == 1
     assert touches[0]["decision_at"] == rows[24].time + WIDTH
     assert touches[0]["direction"] == "bull"
@@ -106,7 +112,9 @@ def test_level_touch_positive_negative_boundary_and_confirmation_time():
     quiet = detect_level_events(
         "X", quiet_rows, market="crypto", tf="1h", bar_width=WIDTH
     )
-    assert not [event for event in quiet.events if event["evidence_type"] == "level_touch"]
+    assert not [
+        event for event in quiet.events if event["evidence_type"] == "level_touch"
+    ]
 
     boundary_rows = rows[:]
     boundary_rows[24] = Bar(
@@ -136,7 +144,9 @@ def test_sweep_requires_close_back_on_the_original_side():
         float(zone["zone_hi"]) + 0.2,
     )
     swept = detect_level_events("X", rows, market="crypto", tf="1h", bar_width=WIDTH)
-    events = [event for event in swept.events if event["decision_at"] == rows[24].time + WIDTH]
+    events = [
+        event for event in swept.events if event["decision_at"] == rows[24].time + WIDTH
+    ]
     assert [event["evidence_type"] for event in events] == ["sweep"]
     assert events[0]["invalidation"] == rows[24].low
 
@@ -157,7 +167,9 @@ def test_fakeout_accepts_one_and_two_bar_returns(bars_back):
     probe = detect_level_events("X", rows, market="crypto", tf="1h", bar_width=WIDTH)
     zone_hi = probe.zones[0]["zone_hi"]
     breakout = 24
-    rows[breakout] = Bar(rows[breakout].time, zone_hi + 1, zone_hi + 1.5, 100, zone_hi + 1)
+    rows[breakout] = Bar(
+        rows[breakout].time, zone_hi + 1, zone_hi + 1.5, 100, zone_hi + 1
+    )
     if bars_back == 2:
         rows[breakout + 1] = Bar(
             rows[breakout + 1].time, zone_hi + 0.8, zone_hi + 1.2, 100, zone_hi + 0.8
@@ -182,7 +194,9 @@ def test_fakeout_accepts_one_and_two_bar_returns(bars_back):
     negative = detect_level_events(
         "X", negative_rows, market="crypto", tf="1h", bar_width=WIDTH
     )
-    assert not [event for event in negative.events if event["evidence_type"] == "fakeout"]
+    assert not [
+        event for event in negative.events if event["evidence_type"] == "fakeout"
+    ]
 
 
 def order_block_rows(*, sweep_low=False, open_b=98.0, close_b=103.0):
@@ -204,9 +218,7 @@ def order_block_rows(*, sweep_low=False, open_b=98.0, close_b=103.0):
 
 def test_order_block_positive_negative_tolerance_boundary_and_control():
     rows = order_block_rows(sweep_low=True)
-    result = detect_order_blocks(
-        "X", rows, market="crypto", tf="1h", bar_width=WIDTH
-    )
+    result = detect_order_blocks("X", rows, market="crypto", tf="1h", bar_width=WIDTH)
     base = [event for event in result.events if event["detector"] == "order_block"]
     control = [
         event for event in result.events if event["detector"] == "order_block_control"
@@ -217,7 +229,11 @@ def test_order_block_positive_negative_tolerance_boundary_and_control():
         102.0,
         95.0,
     )
-    assert (control[0]["zone_lo"], control[0]["zone_hi"], control[0]["invalidation"]) == (
+    assert (
+        control[0]["zone_lo"],
+        control[0]["zone_hi"],
+        control[0]["invalidation"],
+    ) == (
         93.0,
         97.0,
         90.0,
@@ -268,7 +284,11 @@ def test_fvg_positive_negative_boundary_and_control():
         95.0,
         88.0,
     )
-    assert (control[0]["zone_lo"], control[0]["zone_hi"], control[0]["invalidation"]) == (
+    assert (
+        control[0]["zone_lo"],
+        control[0]["zone_hi"],
+        control[0]["invalidation"],
+    ) == (
         97.0,
         102.0,
         90.0,
@@ -286,14 +306,30 @@ def test_fvg_positive_negative_boundary_and_control():
 
 
 def test_channel_v1_and_touch_positive_negative_and_boundary():
-    channel = channel_v1(
-        [(10, False, 100.0), (20, True, 120.0), (30, False, 110.0)]
-    )
+    channel = channel_v1([(10, False, 100.0), (20, True, 120.0), (30, False, 110.0)])
     assert channel is not None
     assert channel.lower.at(30) == 110.0
     assert channel.upper.at(20) == 120.0
 
-    prices = [100, 102, 104, 102, 100, 102, 105, 103, 101, 103, 106, 104, 102, 104, 103, 104, 105]
+    prices = [
+        100,
+        102,
+        104,
+        102,
+        100,
+        102,
+        105,
+        103,
+        101,
+        103,
+        106,
+        104,
+        102,
+        104,
+        103,
+        104,
+        105,
+    ]
     lows = [price - 0.5 for price in prices]
     highs = [price + 0.5 for price in prices]
     rows = make_rows(lows, highs, prices, prices)
@@ -310,8 +346,11 @@ def test_channel_v1_and_touch_positive_negative_and_boundary():
     negative = detect_channel_touches(
         "X", negative_rows, market="crypto", tf="1h", bar_width=WIDTH
     )
-    assert not [event for event in negative.events if event["decision_at"] == rows[14].time + WIDTH]
-
+    assert not [
+        event
+        for event in negative.events
+        if event["decision_at"] == rows[14].time + WIDTH
+    ]
 
     touch = result.events[0]
     assert touch["decision_at"] == rows[14].time + WIDTH
@@ -320,11 +359,17 @@ def test_channel_v1_and_touch_positive_negative_and_boundary():
     boundary = detect_channel_touches(
         "X", boundary_rows, market="crypto", tf="1h", bar_width=WIDTH
     )
-    assert not [event for event in boundary.events if event["decision_at"] == rows[14].time + WIDTH]
+    assert not [
+        event
+        for event in boundary.events
+        if event["decision_at"] == rows[14].time + WIDTH
+    ]
 
 
 def test_neckline_retest_positive_negative_and_close_equal_boundary():
-    rows = make_rows([99, 99, 98, 99, 99], [101, 101, 101, 101, 101], [100, 101, 102, 100.5, 99])
+    rows = make_rows(
+        [99, 99, 98, 99, 99], [101, 101, 101, 101, 101], [100, 101, 102, 100.5, 99]
+    )
     frame = frame_from_rows(rows)
     source = RetestSource("X", 100.0, "bull", rows[1].time, 98.0)
     events = detect_neckline_retests(frame, [source], market="crypto", tf="1h")
@@ -332,7 +377,9 @@ def test_neckline_retest_positive_negative_and_close_equal_boundary():
     assert events[0]["decision_at"] == rows[2].time + WIDTH
     assert events[0]["zone_lo"] == 100.0
 
-    negative_rows = make_rows([99, 99, 99.5, 99, 99], [101, 101, 101, 101, 101], [100, 101, 99.5, 100.5, 99])
+    negative_rows = make_rows(
+        [99, 99, 99.5, 99, 99], [101, 101, 101, 101, 101], [100, 101, 99.5, 100.5, 99]
+    )
     negative = detect_neckline_retests(
         frame_from_rows(negative_rows), [source], market="crypto", tf="1h"
     )
@@ -348,12 +395,16 @@ def test_neckline_retest_positive_negative_and_close_equal_boundary():
 
 def test_fakeout_can_return_with_a_wick_past_the_broken_level():
     rows = resistance_level_rows()
-    level = detect_level_events("X", rows, market="crypto", tf="1h", bar_width=WIDTH).zones[0]
+    level = detect_level_events(
+        "X", rows, market="crypto", tf="1h", bar_width=WIDTH
+    ).zones[0]
     low, high = level["zone_lo"], level["zone_hi"]
     rows[24] = Bar(rows[24].time, high + 1, high + 2, 100, high + 1)
     rows[25] = Bar(rows[25].time, high + 1, high + 3, 100, low - 1)
     result = detect_level_events("X", rows, market="crypto", tf="1h", bar_width=WIDTH)
-    (fakeout,) = [event for event in result.events if event["evidence_type"] == "fakeout"]
+    (fakeout,) = [
+        event for event in result.events if event["evidence_type"] == "fakeout"
+    ]
     assert fakeout["decision_at"] == rows[25].time + WIDTH
     assert fakeout["invalidation"] == high + 3
 
@@ -366,7 +417,9 @@ def test_sweep_of_single_confirmed_pivot_and_equal_close():
     )
 
     def sweeps(bars):
-        result = detect_level_events("X", bars, market="crypto", tf="1h", bar_width=WIDTH)
+        result = detect_level_events(
+            "X", bars, market="crypto", tf="1h", bar_width=WIDTH
+        )
         assert not result.zones
         return [event for event in result.events if event["evidence_type"] == "sweep"]
 

@@ -219,7 +219,11 @@ def channel_v1(pivots: list[tuple[int, bool, float]]) -> Channel | None:
     if len(candidates) == 1:
         return candidates[0]
     upper_candidate, lower_candidate = candidates
-    return lower_candidate if lower_candidate.last > upper_candidate.last else upper_candidate
+    return (
+        lower_candidate
+        if lower_candidate.last > upper_candidate.last
+        else upper_candidate
+    )
 
 
 def _engulf_sign(
@@ -279,9 +283,7 @@ def _base_event(
     }
 
 
-def _zone(
-    event: dict[str, object], zone_kind: str
-) -> dict[str, object]:
+def _zone(event: dict[str, object], zone_kind: str) -> dict[str, object]:
     return {
         "symbol": event["symbol"],
         "tf": event["tf"],
@@ -443,7 +445,8 @@ def detect_fvgs(
                 )
                 anchor = (
                     swing.index
-                    if swing is not None and first_index - swing.index <= FVG_ANCHOR_BARS
+                    if swing is not None
+                    and first_index - swing.index <= FVG_ANCHOR_BARS
                     else first_index
                 )
                 stop = min(row.low for row in rows[anchor : third_index + 1])
@@ -459,7 +462,8 @@ def detect_fvgs(
                 )
                 anchor = (
                     swing.index
-                    if swing is not None and first_index - swing.index <= FVG_ANCHOR_BARS
+                    if swing is not None
+                    and first_index - swing.index <= FVG_ANCHOR_BARS
                     else first_index
                 )
                 stop = max(row.high for row in rows[anchor : third_index + 1])
@@ -541,7 +545,14 @@ def _cluster_levels(
                     best_index = index
                     best_distance = distance
             if best_index is None:
-                candidates.append(_Cluster("resistance" if side else "support", [pivot.price], [pivot.index], tolerance))
+                candidates.append(
+                    _Cluster(
+                        "resistance" if side else "support",
+                        [pivot.price],
+                        [pivot.index],
+                        tolerance,
+                    )
+                )
                 best_index = len(candidates) - 1
             cluster = candidates[best_index]
             if pivot.index not in cluster.indices:
@@ -615,7 +626,8 @@ def detect_level_events(
         for is_high, pivot in latest_pivots.items():
             extreme = row.high if is_high else row.low
             swept = (
-                extreme > pivot.price > row.close if is_high
+                extreme > pivot.price > row.close
+                if is_high
                 else extreme < pivot.price < row.close
             )
             if not swept:

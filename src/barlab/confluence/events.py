@@ -118,7 +118,9 @@ def _direction(value: object) -> str | None:
     return {"bullish": "bull", "bearish": "bear"}.get(str(value))
 
 
-def _pattern_kind_direction(module: str, row: Mapping[str, Any]) -> tuple[str, str] | None:
+def _pattern_kind_direction(
+    module: str, row: Mapping[str, Any]
+) -> tuple[str, str] | None:
     if module == "cup_handle":
         return "cup_handle", "bull"
     if module == "diamond":
@@ -292,15 +294,15 @@ def detect_neckline_retests(
         return []
     width = BAR_WIDTHS[tf]
     rows_by_symbol: dict[str, list[dict[str, object]]] = {}
-    for key, group in bars.sort("symbol", "time").group_by("symbol", maintain_order=True):
+    for key, group in bars.sort("symbol", "time").group_by(
+        "symbol", maintain_order=True
+    ):
         symbol = key[0] if isinstance(key, tuple) else key
         rows_by_symbol[str(symbol)] = list(group.iter_rows(named=True))
     events: list[dict[str, object]] = []
     for source in sources:
         rows = rows_by_symbol.get(source.symbol, [])
-        indices = {
-            row["time"]: index for index, row in enumerate(rows)
-        }
+        indices = {row["time"]: index for index, row in enumerate(rows)}
         breakout_index = indices.get(source.breakout_time)
         if breakout_index is None:
             continue
@@ -350,7 +352,9 @@ def detect_timeframe_events(
     """Run pattern, structure and retest detectors for one resampled timeframe."""
     canonical = cup_handle.canonical_bars(bars)
     width = BAR_WIDTHS[tf]
-    pattern_events, retest_sources = detect_pattern_events(canonical, market=market, tf=tf)
+    pattern_events, retest_sources = detect_pattern_events(
+        canonical, market=market, tf=tf
+    )
     structure: StructureDetection = detect_structure_events(
         canonical, market=market, tf=tf, bar_width=width
     )
@@ -445,12 +449,14 @@ def _join_trend(events: pl.DataFrame, bars: pl.DataFrame, tf: str) -> pl.DataFra
         symbol = key[0] if isinstance(key, tuple) else key
         right = trend.filter(pl.col("symbol") == symbol).sort(f"_available_{tf}")
         parts.append(
-            group.sort("decision_at").join_asof(
+            group.sort("decision_at")
+            .join_asof(
                 right,
                 left_on="decision_at",
                 right_on=f"_available_{tf}",
                 strategy="backward",
-            ).drop(f"_available_{tf}", "symbol_right")
+            )
+            .drop(f"_available_{tf}", "symbol_right")
         )
     joined = pl.concat(parts) if parts else events
     for column in (f"trend_structure_{tf}", f"trend_sma_{tf}"):
@@ -485,7 +491,9 @@ def _bars_index(
     bars: pl.DataFrame, width: timedelta
 ) -> dict[str, list[dict[str, object]]]:
     indexed: dict[str, list[dict[str, object]]] = {}
-    for key, group in bars.sort("symbol", "time").group_by("symbol", maintain_order=True):
+    for key, group in bars.sort("symbol", "time").group_by(
+        "symbol", maintain_order=True
+    ):
         symbol = key[0] if isinstance(key, tuple) else key
         rows = list(group.iter_rows(named=True))
         for row in rows:
@@ -500,8 +508,7 @@ def _add_zone_flags(
     bars_by_tf: Mapping[str, pl.DataFrame],
 ) -> pl.DataFrame:
     htf_bars = {
-        tf: _bars_index(bars_by_tf[tf], BAR_WIDTHS[tf])
-        for tf in CONTEXT_TIMEFRAMES
+        tf: _bars_index(bars_by_tf[tf], BAR_WIDTHS[tf]) for tf in CONTEXT_TIMEFRAMES
     }
     event_prices = {
         (tf, symbol, row["_close_time"]): float(row["close"])
@@ -599,23 +606,23 @@ def build_events(
     if not rows:
         return _empty_events_frame()
     base = _events_frame(rows)
-    zones = [
-        zone
-        for tf in CONTEXT_TIMEFRAMES
-        for zone in detections[tf].zones
-    ]
+    zones = [zone for tf in CONTEXT_TIMEFRAMES for zone in detections[tf].zones]
     return add_higher_timeframe_context(base, bars_by_tf=bars_by_tf, zones=zones)
 
 
 def _parse_symbols(value: str) -> tuple[str, ...]:
-    symbols = tuple(dict.fromkeys(part.strip() for part in value.split(",") if part.strip()))
+    symbols = tuple(
+        dict.fromkeys(part.strip() for part in value.split(",") if part.strip())
+    )
     if not symbols:
         raise ValueError("--symbols에 종목 코드를 입력하세요")
     return symbols
 
 
 def _parse_tfs(value: str) -> tuple[str, ...]:
-    tfs = tuple(dict.fromkeys(part.strip() for part in value.split(",") if part.strip()))
+    tfs = tuple(
+        dict.fromkeys(part.strip() for part in value.split(",") if part.strip())
+    )
     unknown = set(tfs) - set(SUPPORTED_TIMEFRAMES)
     if not tfs or unknown:
         raise ValueError(f"--tf는 {','.join(SUPPORTED_TIMEFRAMES)} 중에서 선택하세요")
@@ -725,8 +732,7 @@ async def load_minute_bars(
             session_date = item.get("session_date")
             local_date = moment.astimezone(ET).date()
             if (
-                session_date is not None
-                and SEALED_START <= session_date <= SEALED_END
+                session_date is not None and SEALED_START <= session_date <= SEALED_END
             ) or SEALED_START <= local_date <= SEALED_END:
                 raise LoaderRefused("US minute rows include the sealed holdout window")
         rows.append(
@@ -754,7 +760,9 @@ async def load_minute_bars(
     return pl.DataFrame(rows, schema=schema)
 
 
-MinuteLoader = Callable[[str, tuple[str, ...], datetime, datetime], Awaitable[pl.DataFrame]]
+MinuteLoader = Callable[
+    [str, tuple[str, ...], datetime, datetime], Awaitable[pl.DataFrame]
+]
 
 
 def _resample_all(

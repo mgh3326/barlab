@@ -193,6 +193,8 @@ def test_cli_smoke_on_offline_archive(tmp_path):
     summary = (output / "dev/summary.md").read_text()
     assert "trend_structure_1d" in summary and "no TEST verdict" in summary
     assert "TEST verdict:" not in summary
+    table = summary.split("### trend_structure_1d", 1)[1].strip().split("\n\n", 1)[0]
+    assert "| 1h | B3 |" in table and "| 4h | B3 |" in table
 
 
 def test_week_bootstrap_does_not_hide_resamples_with_empty_buckets():

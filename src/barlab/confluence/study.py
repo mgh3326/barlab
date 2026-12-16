@@ -435,6 +435,7 @@ def statistics(
                 "| tf | bucket | n | mean net R | 95% CI | T1 hit | T2 hit |",
                 "|---|---|---:|---:|---|---:|---:|",
             ]
+            notes = []
             for tf in TF:
                 intervals, _ = _bootstrap(pop, column, tf)
                 samples = {}
@@ -462,8 +463,8 @@ def statistics(
                 lines.append(
                     f"| {tf} | B3 − B0 | — | {_fmt(diff)} | {_fmt(ci[0])} to {_fmt(ci[1])} | — | — |"
                 )
-                lines.append(
-                    f"\n{tf}: {unknown} events have unknown {trend} or zone context.\n"
+                notes.append(
+                    f"{tf}: {unknown} events have unknown {trend} or zone context."
                 )
                 if population == "primary triggers" and trend == "trend_structure_1d":
                     baseline = []
@@ -477,13 +478,13 @@ def statistics(
                         if cell.height:
                             baseline.append(cell["net_r"].mean())
                     tstat = null.t_statistic(sum(b3) / len(b3) if b3 else None, b3)
-                    lines.append(
-                        f"{tf} B3: t={_fmt(tstat)}; synthetic n={len(baseline)}, mean={_fmt(float(np.mean(baseline)) if baseline else None)}, p5={_fmt(null.percentile(baseline, 0.05))}, p95={_fmt(null.percentile(baseline, 0.95))}.\n"
+                    notes.append(
+                        f"{tf} B3: t={_fmt(tstat)}; synthetic n={len(baseline)}, mean={_fmt(float(np.mean(baseline)) if baseline else None)}, p5={_fmt(null.percentile(baseline, 0.05))}, p95={_fmt(null.percentile(baseline, 0.95))}."
                     )
                     if window == "test":
                         verdict = test_verdict(b0, b3, intervals, tstat, line)
-                        lines.append(f"{tf} TEST verdict: **{verdict}**.\n")
-            lines.append("")
+                        notes.append(f"{tf} TEST verdict: **{verdict}**.")
+            lines.extend(["", *notes, ""])
     return "\n".join(lines) + "\n"
 
 

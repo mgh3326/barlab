@@ -9,11 +9,15 @@ exits and scoring are deliberately outside this port.
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import polars as pl
+
+from barlab.session import ET
 
 PIVOT_ORDER = 2
 ATR_PERIOD = 14
@@ -154,21 +158,29 @@ def strict_pivots(rows: list[Bar], order: int = PIVOT_ORDER) -> list[Pivot]:
     return pivots
 
 
-def latest_pivot(
-    pivots: list[Pivot],
-    *,
-    is_high: bool,
-    max_index: int,
-    confirmed_by: int,
-) -> Pivot | None:
-    for pivot in sorted(
-        (p for p in pivots if p.is_high == is_high),
-        key=lambda pivot: pivot.index,
-        reverse=True,
-    ):
-        if pivot.index <= max_index and pivot.confirmed_index <= confirmed_by:
-            return pivot
-    return None
+def bar_close_at(start: datetime, width: timedelta, market: str) -> datetime:
+    """Return the UTC end of a bucket aligned to the market's wall clock."""
+    if market == "us":
+        return (start.astimezone(ET) + width).astimezone(UTC)
+    return start + width
+
+
+class _PivotIndex:
+    def __init__(self, pivots: Iterable[Pivot]) -> None:
+        self._by_side: dict[bool, list[Pivot]] = {True: [], False: []}
+        for pivot in pivots:
+            self._by_side[pivot.is_high].append(pivot)
+
+    def latest(
+        self, *, is_high: bool, max_index: int, confirmed_by: int
+    ) -> Pivot | None:
+        # strict_pivots emits in increasing pivot and confirmation order.
+        side = self._by_side[is_high]
+        end = min(
+            bisect_right(side, max_index, key=lambda pivot: pivot.index),
+            bisect_right(side, confirmed_by, key=lambda pivot: pivot.confirmed_index),
+        )
+        return side[end - 1] if end else None
 
 
 def _extreme(
@@ -202,18 +214,18 @@ def channel_v1(pivots: list[tuple[int, bool, float]]) -> Channel | None:
             low = _extreme(lows, i1, i2, False)
             if low is not None:
                 slope = (p2 - p1) / (i2 - i1)
-                candidates.append(
-                    Channel(Line(i1, p1, slope), Line(low[0], low[1], slope), i2)
-                )
+                upper = Line(i1, p1, slope)
+                if upper.at(low[0]) > low[1]:
+                    candidates.append(Channel(upper, Line(low[0], low[1], slope), i2))
     if len(lows) >= 2:
         (i1, p1), (i2, p2) = lows[-2], lows[-1]
-        if p2 > p1:
+        if p2 != p1:
             high = _extreme(highs, i1, i2, True)
             if high is not None:
                 slope = (p2 - p1) / (i2 - i1)
-                candidates.append(
-                    Channel(Line(high[0], high[1], slope), Line(i1, p1, slope), i2)
-                )
+                lower = Line(i1, p1, slope)
+                if high[1] > lower.at(high[0]):
+                    candidates.append(Channel(Line(high[0], high[1], slope), lower, i2))
     if not candidates:
         return None
     if len(candidates) == 1:
@@ -309,7 +321,7 @@ def detect_order_blocks(
     events: list[dict[str, object]] = []
     zones: list[dict[str, object]] = []
     atr = wilder_atr(rows)
-    pivots = strict_pivots(rows)
+    pivots = _PivotIndex(strict_pivots(rows))
 
     def swing_is_block(pivot: Pivot, sign: int) -> bool:
         index = pivot.index
@@ -339,14 +351,12 @@ def detect_order_blocks(
         )
         if not sign:
             continue
-        target = latest_pivot(
-            pivots,
+        target = pivots.latest(
             is_high=sign > 0,
             max_index=engulfed,
             confirmed_by=formed,
         )
-        sweep = latest_pivot(
-            pivots,
+        sweep = pivots.latest(
             is_high=sign < 0,
             max_index=engulfed,
             confirmed_by=formed,
@@ -365,7 +375,7 @@ def detect_order_blocks(
         risk = planned_average - stop
         if risk < ORDER_BLOCK_MIN_RISK_ATR * atr[formed]:
             continue
-        decision_at = rows[formed].time + bar_width
+        decision_at = bar_close_at(rows[formed].time, bar_width, market)
         direction = "bull" if sign > 0 else "bear"
         zone_lo, zone_hi, invalidation = _long_zone_to_real(sign, top, bottom, stop)
         event = _base_event(
@@ -426,7 +436,7 @@ def detect_fvgs(
     """Detect three-bar fair-value gaps and swing-translated control zones."""
     events: list[dict[str, object]] = []
     zones: list[dict[str, object]] = []
-    pivots = strict_pivots(rows)
+    pivots = _PivotIndex(strict_pivots(rows))
     seen_spans: set[tuple[float, float]] = set()
     for first_index in range(len(rows) - 2):
         third_index = first_index + 2
@@ -437,39 +447,27 @@ def detect_fvgs(
                 if not first.high < third.low:
                     continue
                 zone_lo, zone_hi = first.high, third.low
-                swing = latest_pivot(
-                    pivots,
-                    is_high=False,
-                    max_index=third_index - PIVOT_ORDER,
-                    confirmed_by=third_index,
-                )
-                anchor = (
-                    swing.index
-                    if swing is not None
-                    and first_index - swing.index <= FVG_ANCHOR_BARS
-                    else first_index
-                )
-                stop = min(row.low for row in rows[anchor : third_index + 1])
             else:
                 if not third.high < first.low:
                     continue
                 zone_lo, zone_hi = third.high, first.low
-                swing = latest_pivot(
-                    pivots,
-                    is_high=True,
-                    max_index=third_index - PIVOT_ORDER,
-                    confirmed_by=third_index,
-                )
-                anchor = (
-                    swing.index
-                    if swing is not None
-                    and first_index - swing.index <= FVG_ANCHOR_BARS
-                    else first_index
-                )
-                stop = max(row.high for row in rows[anchor : third_index + 1])
+            swing = pivots.latest(
+                is_high=sign < 0,
+                max_index=first_index,
+                confirmed_by=third_index,
+            )
+            if swing is not None and first_index - swing.index > FVG_ANCHOR_BARS:
+                swing = None
+            anchor = swing.index if swing is not None else first_index
+            sample = rows[anchor : third_index + 1]
+            stop = (
+                min(row.low for row in sample)
+                if sign > 0
+                else max(row.high for row in sample)
+            )
             if zone_hi <= zone_lo:
                 continue
-            decision_at = rows[third_index].time + bar_width
+            decision_at = bar_close_at(rows[third_index].time, bar_width, market)
             direction = "bull" if sign > 0 else "bear"
             event = _base_event(
                 symbol=symbol,
@@ -519,6 +517,7 @@ def _cluster_levels(
     *,
     tolerance_atr: float,
     bar_width: timedelta,
+    market: str,
 ) -> tuple[list[LevelZone], dict[int, list[LevelZone]]]:
     """Build frozen level snapshots in pivot-confirmation order."""
     clusters: dict[bool, list[_Cluster]] = {True: [], False: []}
@@ -527,19 +526,23 @@ def _cluster_levels(
     for pivot in pivots:
         by_confirmation.setdefault(pivot.confirmed_index, []).append(pivot)
     activated_at: dict[int, list[LevelZone]] = {}
-    activated_clusters: set[int] = set()
     for confirmation in sorted(by_confirmation):
         for pivot in sorted(by_confirmation[confirmation], key=lambda item: item.index):
             side = pivot.is_high
             tolerance = tolerance_atr * atr[confirmation]
             if not math.isfinite(tolerance) or tolerance <= 0:
                 continue
+            level_side = "resistance" if side else "support"
+            if any(
+                level.side == level_side
+                and abs(pivot.price - level.center) <= level.tolerance
+                for level in active
+            ):
+                continue
             candidates = clusters[side]
             best_index = None
             best_distance = math.inf
             for index, cluster in enumerate(candidates):
-                if id(cluster) in activated_clusters:
-                    continue
                 distance = abs(pivot.price - cluster.center)
                 if distance <= tolerance and distance < best_distance:
                     best_index = index
@@ -559,8 +562,8 @@ def _cluster_levels(
                 cluster.prices.append(pivot.price)
                 cluster.indices.append(pivot.index)
                 cluster.tolerance = max(cluster.tolerance, tolerance)
-            if len(cluster.prices) >= 2 and id(cluster) not in activated_clusters:
-                activated_clusters.add(id(cluster))
+            if len(cluster.prices) >= 2:
+                candidates.pop(best_index)
                 center = cluster.center
                 half = cluster.tolerance / 2
                 level = LevelZone(
@@ -571,7 +574,7 @@ def _cluster_levels(
                     cluster.tolerance,
                     center - half,
                     center + half,
-                    rows[confirmation].time + bar_width,
+                    bar_close_at(rows[confirmation].time, bar_width, market),
                 )
                 active.append(level)
                 activated_at.setdefault(confirmation, []).append(level)
@@ -593,7 +596,12 @@ def detect_level_events(
     atr = wilder_atr(rows)
     pivots = strict_pivots(rows)
     levels, activated_at = _cluster_levels(
-        rows, pivots, atr, tolerance_atr=tolerance_atr, bar_width=bar_width
+        rows,
+        pivots,
+        atr,
+        tolerance_atr=tolerance_atr,
+        bar_width=bar_width,
+        market=market,
     )
     for level in levels:
         zones.append(
@@ -611,13 +619,13 @@ def detect_level_events(
             }
         )
 
-    breakout_state: dict[int, dict[str, object]] = {}
+    breakout_state: dict[int, tuple[int, float]] = {}
     active: list[LevelZone] = []
     pivots_by_confirmation = iter(pivots)
     next_pivot = next(pivots_by_confirmation, None)
     latest_pivots: dict[bool, Pivot] = {}
     for index, row in enumerate(rows):
-        decision_at = row.time + bar_width
+        decision_at = bar_close_at(row.time, bar_width, market)
         active.extend(activated_at.get(index, []))
         while next_pivot is not None and next_pivot.confirmed_index <= index:
             latest_pivots[next_pivot.is_high] = next_pivot
@@ -699,61 +707,42 @@ def detect_level_events(
                     )
                 )
 
+            outside = (
+                row.close < level.zone_lo if support else row.close > level.zone_hi
+            )
+            extreme = row.low if support else row.high
             state = breakout_state.get(level.level_id)
-            breakout_side = None
-            if support and row.close < level.zone_lo:
-                breakout_side = "support_break"
-                inside = row.close >= level.zone_lo
-                extreme = row.low
-            elif not support and row.close > level.zone_hi:
-                breakout_side = "resistance_break"
-                inside = row.close <= level.zone_hi
-                extreme = row.high
-            else:
-                inside = (
-                    row.close >= level.zone_lo
-                    if support
-                    else row.close <= level.zone_hi
-                )
-                extreme = row.low if support else row.high
-
-            expected = "support_break" if support else "resistance_break"
             if state is None:
-                if breakout_side == expected:
-                    breakout_state[level.level_id] = {
-                        "start": index,
-                        "extreme": extreme,
-                    }
+                if outside:
+                    breakout_state[level.level_id] = (index, extreme)
                 continue
 
-            if index - int(state["start"]) > 2:
-                breakout_state.pop(level.level_id, None)
-                if breakout_side == expected:
-                    breakout_state[level.level_id] = {
-                        "start": index,
-                        "extreme": extreme,
-                    }
+            start, outermost = state
+            if outside:
+                extreme = (
+                    min(outermost, extreme) if support else max(outermost, extreme)
+                )
+                breakout_state[level.level_id] = (start, extreme)
                 continue
-            if support:
-                state["extreme"] = min(float(state["extreme"]), row.low)
-            else:
-                state["extreme"] = max(float(state["extreme"]), row.high)
-            if inside:
+
+            breakout_state.pop(level.level_id)
+            if index - start <= 2:
                 events.append(
                     _base_event(
                         symbol=symbol,
                         market=market,
                         tf=tf,
                         evidence_type="fakeout",
-                        direction="bull" if support else "bear",
+                        direction=direction,
                         decision_at=decision_at,
                         zone_lo=level.zone_lo,
                         zone_hi=level.zone_hi,
-                        invalidation=float(state["extreme"]),
+                        invalidation=min(outermost, extreme)
+                        if support
+                        else max(outermost, extreme),
                         detector="horizontal_level_fakeout",
                     )
                 )
-                breakout_state.pop(level.level_id, None)
     return StructureDetection(events, zones)
 
 
@@ -772,19 +761,17 @@ def detect_channel_touches(
     by_confirmation: dict[int, list[Pivot]] = {}
     for pivot in pivots:
         by_confirmation.setdefault(pivot.confirmed_index, []).append(pivot)
-    confirmed: list[Pivot] = []
+    confirmed: deque[Pivot] = deque()
     for index, row in enumerate(rows):
         confirmed.extend(by_confirmation.get(index, []))
-        window = [
-            (pivot.index, pivot.is_high, pivot.price)
-            for pivot in confirmed
-            if pivot.index >= index - CHANNEL_WINDOW_BARS
-        ]
+        while confirmed and confirmed[0].index < index - CHANNEL_WINDOW_BARS:
+            confirmed.popleft()
+        window = [(pivot.index, pivot.is_high, pivot.price) for pivot in confirmed]
         channel = channel_v1(window)
         if channel is None or not math.isfinite(atr[index]) or atr[index] <= 0:
             continue
         tolerance = CHANNEL_TOLERANCE_ATR * atr[index]
-        decision_at = row.time + bar_width
+        decision_at = bar_close_at(row.time, bar_width, market)
         lower = channel.lower.at(index)
         upper = channel.upper.at(index)
         if row.low <= lower + tolerance and row.close > lower + tolerance:

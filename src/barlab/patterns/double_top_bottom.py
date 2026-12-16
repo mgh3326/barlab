@@ -451,9 +451,12 @@ def _scan(
                                 )
                                 <= -_PRIOR_MOVE
                             )
-                            if active is not None:
-                                count_unresolved(active, index + 1)
-                            active = _Pair(left, right, neck, left_start, prior)
+                            if include_outcomes or right - left >= min_low_separation:
+                                if active is not None:
+                                    count_unresolved(active, index + 1)
+                                active = _Pair(left, right, neck, left_start, prior)
+                            else:
+                                rejection_counts["too_close"] += 1
                 previous_low = right
             flat_start = index
 

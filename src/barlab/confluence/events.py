@@ -32,7 +32,13 @@ from barlab.patterns import (
 )
 from barlab.session import ET
 
-from .detectors import Bar, StructureDetection, detect_structure_events, strict_pivots
+from .detectors import (
+    Bar,
+    StructureDetection,
+    bar_close_at,
+    detect_structure_events,
+    strict_pivots,
+)
 
 DEFINITION_VERSION = "barlab-confluence-events-v1"
 SUPPORTED_TIMEFRAMES = ("1h", "4h", "1d", "1w")
@@ -97,6 +103,7 @@ class RetestSource:
     direction: str
     breakout_time: datetime
     invalidation: float
+    slope: float = 0.0
 
 
 def _events_frame(rows: list[dict[str, object]]) -> pl.DataFrame:
@@ -240,6 +247,12 @@ def detect_pattern_events(
             include_outcomes=False,
             **_detector_kwargs(module_name, market),
         )
+        positions = {}
+        if module_name == "head_shoulders" and not run.patterns.is_empty():
+            for (symbol,), group in run.bars.group_by("symbol", maintain_order=True):
+                positions[symbol] = {
+                    moment: i for i, moment in enumerate(group["time"])
+                }
         for row in run.patterns.iter_rows(named=True):
             if row.get("state") != "completed":
                 continue
@@ -252,7 +265,7 @@ def detect_pattern_events(
             if geometry is None or breakout_time is None:
                 continue
             zone_lo, zone_hi, invalidation = geometry
-            decision_at = breakout_time + width
+            decision_at = bar_close_at(breakout_time, width, market)
             events.append(
                 {
                     "symbol": str(row["symbol"]),
@@ -269,7 +282,17 @@ def detect_pattern_events(
                 }
             )
             level = row.get("neckline") or row.get("neckline_at_decision")
-            if module_name in {"double_top_bottom", "head_shoulders"} and level:
+            if (
+                module_name in {"double_top_bottom", "head_shoulders"}
+                and level is not None
+            ):
+                slope = 0.0
+                if module_name == "head_shoulders":
+                    indices = positions[row["symbol"]]
+                    span = (
+                        indices[row["right_neck_date"]] - indices[row["left_neck_date"]]
+                    )
+                    slope = (row["right_neck_price"] - row["left_neck_price"]) / span
                 retest_sources.append(
                     RetestSource(
                         str(row["symbol"]),
@@ -277,6 +300,7 @@ def detect_pattern_events(
                         direction,
                         breakout_time,
                         invalidation,
+                        slope,
                     )
                 )
     return events, retest_sources
@@ -307,17 +331,17 @@ def detect_neckline_retests(
         if breakout_index is None:
             continue
         sign = 1 if source.direction == "bull" else -1
-        level = source.level
         limit = min(len(rows), breakout_index + 1 + NECKLINE_RETEST_WINDOW)
         for index in range(breakout_index + 1, limit):
             row = rows[index]
+            level = source.level + source.slope * (index - breakout_index)
             boundary = level * (1 + sign * NECKLINE_RETEST_TOLERANCE)
             touches = row["low"] <= boundary if sign > 0 else row["high"] >= boundary
             closes_breakout_side = (
                 row["close"] >= level if sign > 0 else row["close"] <= level
             )
             if touches and closes_breakout_side:
-                decision_at = row["time"] + width
+                decision_at = bar_close_at(row["time"], width, market)
                 if sign > 0:
                     zone_lo, zone_hi = level, boundary
                 else:
@@ -374,7 +398,7 @@ def detect_timeframe_events(
     return TimeframeDetection(rows, structure.zones)
 
 
-def _trend_states(bars: pl.DataFrame, tf: str) -> pl.DataFrame:
+def _trend_states(bars: pl.DataFrame, tf: str, market: str = "crypto") -> pl.DataFrame:
     """Point-in-time structure and SMA trend state for every closed bar."""
     width = BAR_WIDTHS[tf]
     rows_out: list[dict[str, object]] = []
@@ -426,7 +450,7 @@ def _trend_states(bars: pl.DataFrame, tf: str) -> pl.DataFrame:
             rows_out.append(
                 {
                     "symbol": str(symbol),
-                    "available_at": row["time"] + width,
+                    "available_at": bar_close_at(row["time"], width, market),
                     f"trend_structure_{tf}": structure,
                     f"trend_sma_{tf}": sma_state,
                 }
@@ -440,8 +464,10 @@ def _trend_states(bars: pl.DataFrame, tf: str) -> pl.DataFrame:
     return pl.DataFrame(rows_out, schema=schema)
 
 
-def _join_trend(events: pl.DataFrame, bars: pl.DataFrame, tf: str) -> pl.DataFrame:
-    trend = _trend_states(bars, tf).rename({"available_at": f"_available_{tf}"})
+def _join_trend(
+    events: pl.DataFrame, bars: pl.DataFrame, tf: str, market: str
+) -> pl.DataFrame:
+    trend = _trend_states(bars, tf, market).rename({"available_at": f"_available_{tf}"})
     parts: list[pl.DataFrame] = []
     for key, group in events.sort("symbol", "decision_at").group_by(
         "symbol", maintain_order=True
@@ -478,7 +504,7 @@ def _invalidated_at(
     invalidation = float(zone["invalidation"])
     for row in rows:
         close_time = row["_close_time"]
-        if close_time <= zone["available_at"]:
+        if close_time < zone["available_at"]:
             continue
         if direction == "bull" and row["close"] < invalidation:
             return close_time
@@ -488,7 +514,7 @@ def _invalidated_at(
 
 
 def _bars_index(
-    bars: pl.DataFrame, width: timedelta
+    bars: pl.DataFrame, width: timedelta, market: str
 ) -> dict[str, list[dict[str, object]]]:
     indexed: dict[str, list[dict[str, object]]] = {}
     for key, group in bars.sort("symbol", "time").group_by(
@@ -497,7 +523,7 @@ def _bars_index(
         symbol = key[0] if isinstance(key, tuple) else key
         rows = list(group.iter_rows(named=True))
         for row in rows:
-            row["_close_time"] = row["time"] + width
+            row["_close_time"] = bar_close_at(row["time"], width, market)
         indexed[str(symbol)] = rows
     return indexed
 
@@ -506,15 +532,17 @@ def _add_zone_flags(
     events: pl.DataFrame,
     zones: list[dict[str, object]],
     bars_by_tf: Mapping[str, pl.DataFrame],
+    market: str,
 ) -> pl.DataFrame:
     htf_bars = {
-        tf: _bars_index(bars_by_tf[tf], BAR_WIDTHS[tf]) for tf in CONTEXT_TIMEFRAMES
+        tf: _bars_index(bars_by_tf[tf], BAR_WIDTHS[tf], market)
+        for tf in CONTEXT_TIMEFRAMES
     }
     event_prices = {
         (tf, symbol, row["_close_time"]): float(row["close"])
         for tf in CONTEXT_TARGET_TIMEFRAMES
         if tf in bars_by_tf
-        for symbol, rows in _bars_index(bars_by_tf[tf], BAR_WIDTHS[tf]).items()
+        for symbol, rows in _bars_index(bars_by_tf[tf], BAR_WIDTHS[tf], market).items()
         for row in rows
     }
     zone_rows: list[dict[str, object]] = []
@@ -566,10 +594,11 @@ def add_higher_timeframe_context(
     if missing:
         raise ValueError(f"missing higher-timeframe bars: {', '.join(missing)}")
     ordered = events.sort("decision_at", maintain_order=True).with_row_index("_order")
+    (market,) = ordered["market"].unique().to_list()
     joined = ordered
     for tf in CONTEXT_TIMEFRAMES:
-        joined = _join_trend(joined, bars_by_tf[tf], tf)
-    joined = _add_zone_flags(joined, zones, bars_by_tf)
+        joined = _join_trend(joined, bars_by_tf[tf], tf, market)
+    joined = _add_zone_flags(joined, zones, bars_by_tf, market)
     return joined.sort("_order").drop("_order").select(*EVENT_COLUMNS)
 
 
@@ -649,7 +678,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _validate_us_window(start: datetime, end: datetime) -> None:
     sealed_start = datetime.combine(SEALED_START, time.min, UTC)
-    sealed_end = datetime.combine(SEALED_END + timedelta(days=1), time.min, UTC)
+    sealed_end = datetime.combine(SEALED_END + timedelta(days=1), time.min, ET)
     if start < sealed_end and end > sealed_start:
         raise LoaderRefused("US request intersects the sealed minute holdout window")
 
@@ -698,8 +727,9 @@ async def load_minute_bars(
                     FROM kr_minute_bars
                     WHERE symbol = ANY($1::text[])
                       AND time_utc >= $2 AND time_utc < $3
+                      AND venue = 'KRX' AND source = 'KIS' AND venue_pure IS TRUE
                       AND COALESCE(is_padding, FALSE) = FALSE
-                    ORDER BY symbol, time_utc, source
+                    ORDER BY symbol, time_utc
                     """,
                     list(symbols),
                     start,
@@ -770,12 +800,13 @@ def _resample_all(
     *,
     market: str,
     output_tfs: tuple[str, ...],
+    closed_through: datetime | None = None,
 ) -> dict[str, pl.DataFrame]:
-    alignment = "kst" if market == "kr" else "utc"
+    alignment = {"crypto": "utc", "kr": "kst", "us": "et"}[market]
     frames: dict[str, pl.DataFrame] = {}
     for tf in dict.fromkeys((*output_tfs, *CONTEXT_TIMEFRAMES)):
         frames[tf] = cup_handle.resample_minute_bars(
-            minute_bars, tf, alignment=alignment
+            minute_bars, tf, alignment=alignment, closed_through=closed_through
         )
     return frames
 
@@ -783,13 +814,24 @@ def _resample_all(
 async def run(args: argparse.Namespace, *, minute_loader: MinuteLoader) -> int:
     if args.end < args.start:
         raise ValueError("--to는 --from보다 빠를 수 없습니다")
-    start = datetime.combine(args.start, time.min, UTC)
-    end = datetime.combine(args.end + timedelta(days=1), time.min, UTC)
-    input_start = start - timedelta(days=WARMUP_DAYS)
+    timezone = ET if args.market == "us" else UTC
+    start = datetime.combine(args.start, time.min, timezone).astimezone(UTC)
+    end = datetime.combine(args.end + timedelta(days=1), time.min, timezone).astimezone(
+        UTC
+    )
+    input_start = datetime.combine(
+        args.start - timedelta(days=WARMUP_DAYS), time.min, timezone
+    ).astimezone(UTC)
     if args.market == "us":
         _validate_us_window(input_start, end)
     minute_bars = await minute_loader(args.market, args.symbols, input_start, end)
-    bars_by_tf = _resample_all(minute_bars, market=args.market, output_tfs=args.tf)
+    closed_through = min(end, datetime.now(UTC)) if args.market == "us" else None
+    bars_by_tf = _resample_all(
+        minute_bars,
+        market=args.market,
+        output_tfs=args.tf,
+        closed_through=closed_through,
+    )
     events = build_events(
         bars_by_tf,
         market=args.market,

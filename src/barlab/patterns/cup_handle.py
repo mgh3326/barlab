@@ -31,6 +31,7 @@ from typing import Any
 import polars as pl
 
 from barlab.pi import pi_read_transaction
+from barlab.session import ET
 
 BAR_COLUMNS = (
     "symbol",
@@ -259,22 +260,30 @@ def resample_minute_bars(
     timeframe: str,
     *,
     alignment: str = "utc",
+    closed_through: datetime | None = None,
 ) -> pl.DataFrame:
-    """Resample canonical minute bars to UTC- or KST-aligned closed bars.
+    """Resample canonical minute bars to UTC-, KST-, or ET-aligned closed bars.
 
     The final partial bucket is dropped per symbol: a bucket is complete only
     when its end is at or before one minute after the symbol's newest minute
-    bar. KST alignment is fixed UTC+9 (KST has no daylight-saving time).
+    bar unless the caller supplies a closed-through time for a session feed.
+    ET buckets follow the local wall clock across daylight-saving changes.
     """
     if timeframe not in _INTERVALS:
         raise ValueError(f"unsupported resample timeframe: {timeframe}")
-    if alignment not in {"utc", "kst"}:
-        raise ValueError("alignment must be 'utc' or 'kst'")
+    if alignment not in {"utc", "kst", "et"}:
+        raise ValueError("alignment must be 'utc', 'kst', or 'et'")
     bars = canonical_bars(minute_bars)
     if bars.is_empty():
         return bars
     duration, every, _ = _INTERVALS[timeframe]
-    if alignment == "utc":
+    if alignment == "et":
+        bars = bars.with_columns(
+            pl.col("time").dt.convert_time_zone(ET.key).dt.replace_time_zone(None)
+        )
+        if closed_through is not None:
+            closed_through = closed_through.astimezone(ET).replace(tzinfo=None)
+    if alignment in {"utc", "et"}:
         offset = "0h"
     elif timeframe == "1d":
         offset = "15h"  # KST midnight is 15:00 UTC on the prior date.
@@ -310,17 +319,24 @@ def resample_minute_bars(
         pl.col("time").max().alias("latest_minute"),
     )
     width = pl.duration(days=duration.days, seconds=duration.seconds)
-    return (
+    cutoff = (
+        pl.lit(closed_through)
+        if closed_through is not None
+        else pl.col("latest_minute") + pl.duration(minutes=1)
+    )
+    closed = (
         grouped.join(bounds, on="symbol", how="left")
         .filter(
             (pl.col("first_minute") <= pl.col("time"))
-            & (
-                pl.col("time") + width
-                <= pl.col("latest_minute") + pl.duration(minutes=1)
-            )
+            & (pl.col("time") + width <= cutoff)
         )
         .drop("first_minute", "latest_minute")
     )
+    if alignment == "et":
+        closed = closed.with_columns(
+            pl.col("time").dt.replace_time_zone(ET.key).dt.convert_time_zone("UTC")
+        )
+    return closed
 
 
 def _average_value(values: Sequence[float], end: int, window: int) -> float | None:

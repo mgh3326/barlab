@@ -1,10 +1,15 @@
 import asyncio
 import warnings
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from zoneinfo import ZoneInfo
 
+import asyncpg
 import polars as pl
 import pytest
 
+from barlab.confluence import events as confluence
 from barlab.confluence.events import (
     DEFINITION_VERSION,
     EVENT_SCHEMA,
@@ -475,7 +480,8 @@ def test_last_closed_bar_is_included_in_requested_date(tmp_path):
     assert events["decision_at"].to_list() == [START + timedelta(days=1)]
 
 
-def test_double_bottom_waits_for_the_right_pivot_bars():
+@pytest.mark.parametrize("later_low", [101.0, 100.25])
+def test_double_bottom_waits_for_the_right_pivot_bars(later_low):
     from barlab.patterns.double_top_bottom import detect_patterns_detailed
 
     swings = test_double_top_bottom._SWINGS
@@ -485,6 +491,12 @@ def test_double_bottom_waits_for_the_right_pivot_bars():
     confirmation = right + 5
     bars = (
         base.with_row_index("index")
+        .with_columns(
+            pl.when(pl.col("index") == right + 2)
+            .then(later_low)
+            .otherwise(pl.col("low"))
+            .alias("low")
+        )
         .with_columns(
             pl.when(pl.col("index") >= first_break)
             .then(115)
@@ -535,3 +547,173 @@ def test_weekly_trend_appears_at_the_close_for_4h_events():
         events, bars_by_tf={"1d": daily, "1w": weekly}, zones=[]
     )
     assert joined["trend_structure_1w"].to_list() == [None, "range"]
+
+
+def test_kr_minute_query_selects_pure_krx_kis_without_padding(monkeypatch):
+    monkeypatch.setattr(
+        confluence, "os", SimpleNamespace(environ={confluence.DSN_ENV: "fixture"})
+    )
+    connection = MagicMock()
+    connection.fetch = AsyncMock(return_value=[])
+    connection.close = AsyncMock()
+    monkeypatch.setattr(asyncpg, "connect", AsyncMock(return_value=connection))
+
+    result = asyncio.run(
+        load_minute_bars("kr", ("X",), START, START + timedelta(days=1))
+    )
+
+    assert result.is_empty()
+    query = connection.fetch.await_args.args[0]
+    for predicate in (
+        "venue = 'KRX'",
+        "source = 'KIS'",
+        "venue_pure IS TRUE",
+        "COALESCE(is_padding, FALSE) = FALSE",
+    ):
+        assert predicate in query
+    connection.transaction.assert_called_once_with(readonly=True)
+
+
+def test_us_buckets_keep_postmarket_on_the_et_session_date_across_dst():
+    et = ZoneInfo("America/New_York")
+    before = datetime(2024, 3, 8, tzinfo=et)
+    after = datetime(2024, 3, 11, tzinfo=et)
+    stamps = [
+        before,
+        before.replace(hour=19, minute=59),
+        after.replace(hour=4),
+        after.replace(hour=19, minute=59),
+        after + timedelta(days=1),
+    ]
+    bars = canonical_frame(
+        [
+            (stamp.astimezone(UTC), price, price, price, price)
+            for stamp, price in zip(stamps, [100, 108, 120, 128, 130], strict=True)
+        ]
+    )
+    resampled = _resample_all(bars, market="us", output_tfs=("4h",))
+    assert resampled["1d"].select("time", "open", "close").rows() == [
+        (before.astimezone(UTC), 100.0, 108.0),
+        (after.astimezone(UTC), 120.0, 128.0),
+    ]
+    assert resampled["4h"].select("time", "close").rows() == [
+        (before.astimezone(UTC), 100.0),
+        (before.replace(hour=16).astimezone(UTC), 108.0),
+        (after.replace(hour=4).astimezone(UTC), 120.0),
+        (after.replace(hour=16).astimezone(UTC), 128.0),
+    ]
+
+
+def test_us_weekly_join_waits_for_et_close_across_fall_back():
+    et = ZoneInfo("America/New_York")
+    week_start = datetime(2024, 10, 28, tzinfo=et).astimezone(UTC)
+    week_end = datetime(2024, 11, 4, tzinfo=et).astimezone(UTC)
+    weekly = canonical_frame([(week_start, 100, 101, 99, 100)])
+    events = _events_frame(
+        [
+            {**event_row(week_end - timedelta(hours=1)), "market": "us"},
+            {**event_row(week_end), "market": "us"},
+        ]
+    )
+    joined = add_higher_timeframe_context(
+        events,
+        bars_by_tf={"1d": pl.DataFrame(schema=BAR_SCHEMA), "1w": weekly},
+        zones=[],
+    )
+    assert joined["trend_structure_1w"].to_list() == [None, "range"]
+
+
+def test_sloped_neckline_retest_projects_to_each_bar():
+    fixture = test_head_shoulders._bars()
+    patterns, sources = detect_pattern_events(fixture, market="crypto", tf="1d")
+    assert any(event["evidence_type"] == "pattern:head_shoulders" for event in patterns)
+    start = sources[0].breakout_time
+    bars = fixture.filter(pl.col("time") <= start)
+    extension = canonical_frame(
+        [
+            (start + timedelta(days=1), 98, 99, 97, 98),
+            (start + timedelta(days=2), 100, 103, 99, 100),
+        ],
+        symbol=sources[0].symbol,
+    )
+    result = confluence.detect_neckline_retests(
+        pl.concat([bars, extension], how="diagonal_relaxed"),
+        sources,
+        market="crypto",
+        tf="1d",
+    )
+    (retest,) = result
+    assert retest["decision_at"] == start + timedelta(days=3)
+    assert retest["zone_hi"] == pytest.approx(104)
+
+
+@pytest.mark.parametrize("first_close,active", [(8.0, False), (10.0, True)])
+def test_htf_zone_invalidation_includes_confirming_close(first_close, active):
+    activated = START + timedelta(days=1)
+    decision = activated + timedelta(hours=2)
+    daily = canonical_frame([(START, first_close, 13, 7, first_close)])
+    hourly = canonical_frame([(decision - timedelta(hours=1), 12, 13, 11, 12)])
+    zones = [
+        {
+            "symbol": "X",
+            "tf": "1d",
+            "zone_kind": "fvg",
+            "direction": "bull",
+            "available_at": activated,
+            "zone_lo": 12.0,
+            "zone_hi": 13.0,
+            "invalidation": 10.0,
+        }
+    ]
+    events = add_higher_timeframe_context(
+        _events_frame([event_row(decision)]),
+        bars_by_tf={"1h": hourly, "1d": daily, "1w": pl.DataFrame(schema=BAR_SCHEMA)},
+        zones=zones,
+    )
+    assert events["in_htf_zone"].to_list() == [active]
+
+
+def test_us_cli_includes_last_session_without_reading_future_minutes(tmp_path):
+    et = ZoneInfo("America/New_York")
+    calls = []
+
+    async def fixture_loader(market, symbols, start, end):
+        calls.append((market, symbols, end))
+        last = datetime(2024, 1, 3, 19, 59, tzinfo=et)
+        stamps = [
+            datetime(2024, 1, 1, tzinfo=et),
+            datetime(2024, 1, 2, 4, tzinfo=et),
+            last,
+        ]
+        return canonical_frame(
+            [
+                (stamp.astimezone(UTC), price, price + 1, price - 1, price)
+                for stamp, price in zip(stamps, [100.0, 100.0, 110.0], strict=True)
+            ]
+        )
+
+    out = tmp_path / "events.parquet"
+    assert (
+        main(
+            [
+                "--market",
+                "us",
+                "--symbols",
+                "X",
+                "--tf",
+                "1d",
+                "--from",
+                "2024-01-01",
+                "--to",
+                "2024-01-03",
+                "--out",
+                str(out),
+            ],
+            minute_loader=fixture_loader,
+        )
+        == 0
+    )
+    end = datetime(2024, 1, 4, tzinfo=et).astimezone(UTC)
+    assert calls == [("us", ("X",), end)]
+    daily_gap = pl.read_parquet(out).filter(pl.col("evidence_type") == "fvg")
+    assert daily_gap["decision_at"].to_list() == [end]

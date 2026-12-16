@@ -3,8 +3,10 @@ from datetime import UTC, datetime, timedelta
 import polars as pl
 import pytest
 
+from barlab.confluence import detectors
 from barlab.confluence.detectors import (
     Bar,
+    Pivot,
     channel_v1,
     detect_channel_touches,
     detect_fvgs,
@@ -429,3 +431,115 @@ def test_sweep_of_single_confirmed_pivot_and_equal_close():
     assert event["decision_at"] == event["available_at"] == rows[5].time + WIDTH
     rows[5] = Bar(rows[5].time, 96, 103, 94, 95)
     assert sweeps(rows) == []
+
+
+def test_fvg_pivot_lookups_do_not_rescan_history(monkeypatch):
+    class CountedPivots(list):
+        visits = 0
+
+        def __iter__(self):
+            for pivot in super().__iter__():
+                self.visits += 1
+                yield pivot
+
+    rows = make_rows([100 + 3 * i for i in range(80)])
+    pivots = CountedPivots(Pivot(i, i + 2, rows[i].low, False) for i in range(2, 78, 4))
+    monkeypatch.setattr(detectors, "strict_pivots", lambda _: pivots)
+    result = detect_fvgs("X", rows, market="crypto", tf="1h", bar_width=WIDTH)
+    assert sum(event["detector"] == "fvg" for event in result.events) == 78
+    assert pivots.visits <= len(pivots)
+
+
+def test_reinforcing_pivots_keep_one_frozen_horizontal_level():
+    lows = [100.0] * 40
+    for index in (16, 21, 26, 31, 36):
+        lows[index] = 98.0
+    rows = make_rows(lows, highs=[104.0] * 40, closes=[102.0] * 40)
+    kwargs = {"market": "crypto", "tf": "1h", "bar_width": WIDTH}
+    first = detect_level_events("X", rows[:25], **kwargs)
+    result = detect_level_events("X", rows, **kwargs)
+    assert len(first.zones) == 1
+    assert result.zones == first.zones
+    assert (
+        sum(
+            event["evidence_type"] == "level_touch"
+            for event in result.events
+            if event["decision_at"] == rows[36].time + WIDTH
+        )
+        == 1
+    )
+
+
+def test_channel_accepts_descending_low_pivots():
+    channel = channel_v1([(10, False, 120.0), (20, True, 115.0), (30, False, 100.0)])
+    assert channel is not None
+    assert channel.lower.at(30) == 100
+    assert channel.upper.at(20) == 115
+
+
+def test_channel_rejects_an_inverted_boundary_pair():
+    assert (
+        channel_v1([(10, True, 100.0), (15, False, 115.0), (18, True, 120.0)]) is None
+    )
+
+
+def test_old_fvg_pivot_cannot_create_a_translated_control():
+    lows = [99.0] * 66
+    lows[5] = 80.0
+    highs = [101.0] * 66
+    lows[60:63] = [92.0, 91.0, 102.0]
+    highs[60:63] = [94.0, 96.0, 104.0]
+    rows = make_rows(lows, highs=highs)
+    result = detect_fvgs("X", rows, market="crypto", tf="1h", bar_width=WIDTH)
+    gap = [
+        event
+        for event in result.events
+        if event["decision_at"] == rows[62].time + WIDTH
+    ]
+    assert [event["detector"] for event in gap] == ["fvg"]
+    assert gap[0]["invalidation"] == 91.0
+
+
+def test_fakeout_timer_requires_a_fresh_crossing():
+    rows = resistance_level_rows() + [
+        Bar(START + timedelta(hours=i), 100, 101, 99, 100) for i in range(28, 32)
+    ]
+    kwargs = {"market": "crypto", "tf": "1h", "bar_width": WIDTH}
+    level = detect_level_events("X", rows, **kwargs).zones[0]["zone_hi"]
+    for i in (24, 25, 26, 27, 29):
+        rows[i] = Bar(rows[i].time, level + 1, level + 2, 100, level + 1)
+    result = detect_level_events("X", rows, **kwargs)
+    assert [
+        event["decision_at"]
+        for event in result.events
+        if event["evidence_type"] == "fakeout"
+    ] == [rows[30].time + WIDTH]
+
+
+def test_channel_limits_pivot_visits_to_its_lookback(monkeypatch):
+    visits = []
+
+    class TrackedPivot:
+        is_high = False
+        price = 100.0
+
+        def __init__(self, index):
+            self._index = index
+            self.confirmed_index = index + 2
+
+        @property
+        def index(self):
+            visits.append(self._index)
+            return self._index
+
+    rows = make_rows([99.0] * 80)
+    windows = []
+    monkeypatch.setattr(detectors, "CHANNEL_WINDOW_BARS", 5)
+    monkeypatch.setattr(
+        detectors, "strict_pivots", lambda _: [TrackedPivot(i) for i in range(2, 78)]
+    )
+    monkeypatch.setattr(detectors, "channel_v1", windows.append)
+    detect_channel_touches("X", rows, market="crypto", tf="1h", bar_width=WIDTH)
+
+    assert windows[-1] == [(i, False, 100.0) for i in range(74, 78)]
+    assert len(visits) <= 10 * len(rows)

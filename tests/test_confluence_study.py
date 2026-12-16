@@ -1,0 +1,187 @@
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+import zipfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import polars as pl
+import pytest
+
+from barlab.confluence import study
+from barlab.minute_store.binance_archive import Shard
+
+
+def archive_fixture(root: Path):
+    shard = Shard("USDT", "BTCUSDT", "2020-12")
+    path = root / shard.key
+    path.parent.mkdir(parents=True)
+    start = datetime(2020, 12, 1, tzinfo=UTC)
+    rows = []
+    for minute in range(120):
+        timestamp = int((start + timedelta(minutes=minute)).timestamp() * 1000)
+        rows.append(f"{timestamp},100,101,99,100,1,{timestamp + 59999},100,1,0,0,0\n")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("bars.csv", "".join(rows))
+    record = {
+        "kind": "klines_1m",
+        "path": shard.key,
+        "market": shard.market,
+        "symbol": shard.symbol,
+        "period": shard.period,
+        "url": shard.url,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "rows": len(rows),
+    }
+    (root / "binance/manifest.jsonl").write_text(json.dumps(record) + "\n")
+    return record
+
+
+def test_refused_test_window_never_opens_archive_or_creates_output(
+    tmp_path, monkeypatch
+):
+    def fail(*args, **kwargs):
+        pytest.fail("archive read before TEST authorization")
+
+    monkeypatch.setattr(study, "archive_index", fail)
+    args = argparse.Namespace(
+        window="test",
+        test_look=None,
+        manifest=tmp_path / "missing.json",
+        archive_root=tmp_path / "unreadable",
+        out=tmp_path / "out",
+    )
+    with pytest.raises(ValueError, match="sealed"):
+        study.run(args)
+    assert not args.out.exists()
+
+
+def test_test_look_requires_matching_sealed_manifest_and_utc_date(
+    tmp_path, monkeypatch
+):
+    class Earlier(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 1, 23, 59, tzinfo=UTC)
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 2, tzinfo=UTC)
+
+    manifest = {
+        "manifest_format": "experiment-manifest/v1",
+        "hypothesis_id": "H-confluence-9258",
+        "status": "sealed",
+        "splits": {"test": {"period": ["2026-07-01", "2026-12-31"]}},
+        "hashes": {
+            "prereg_sha256": hashlib.sha256(study.PRE_REG.read_bytes()).hexdigest()
+        },
+    }
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    digest = study.canonical_sha256(manifest)
+    monkeypatch.setattr(study, "datetime", Earlier)
+    with pytest.raises(ValueError, match="sealed"):
+        study.authorize_window("test", digest, path)
+    monkeypatch.setattr(study, "datetime", Later)
+    assert study.authorize_window("test", digest, path) == manifest
+    with pytest.raises(ValueError, match="matching"):
+        study.authorize_window("test", "0" * 64, path)
+    manifest["status"] = "draft"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="matching"):
+        study.authorize_window("test", study.canonical_sha256(manifest), path)
+
+
+def test_bucket_classification_excludes_unknown_context():
+    frame = pl.DataFrame(
+        {
+            "direction": ["bull", "bull", "bear", "bear", "bull"],
+            "trend_structure_1d": ["range", "up", "up", "down", None],
+            "trend_sma_1d": ["range", "up", "up", "down", None],
+            "trend_structure_1w": ["range", "up", "up", "down", None],
+            "trend_sma_1w": ["range", "up", "up", "down", None],
+            "in_htf_zone": [False, False, True, True, True],
+        }
+    )
+    assert study.classify(frame)["bucket_trend_structure_1d"].to_list() == [
+        "B0",
+        "B1",
+        "B2",
+        "B3",
+        None,
+    ]
+
+
+def test_week_bootstrap_and_test_verdict_require_both_groups():
+    rows = []
+    for i in range(40):
+        for bucket, net in (
+            ("B0", -0.05 + 0.001 * (i % 3)),
+            ("B3", 0.3 + 0.001 * (i % 3)),
+        ):
+            rows.append(
+                {
+                    "tf": "1h",
+                    "outcome_status": "closed",
+                    "bucket": bucket,
+                    "decision_at": datetime(2024, 1, 1, tzinfo=UTC)
+                    + timedelta(weeks=i),
+                    "net_r": net,
+                }
+            )
+    frame = pl.DataFrame(rows)
+    intervals, _ = study._bootstrap(frame, "bucket", "1h")
+    b0 = frame.filter(pl.col("bucket") == "B0")["net_r"].to_list()
+    b3 = frame.filter(pl.col("bucket") == "B3")["net_r"].to_list()
+    assert intervals["B3"][0] > 0
+    assert intervals["B3-B0"][0] > 0.34
+    assert study.test_verdict(b0, b3, intervals, 9, 2) == "SUPPORTED"
+    assert study.test_verdict(b0[:29], b3, intervals, 9, 2) == "INCONCLUSIVE"
+    assert study.test_verdict(b0, b3, intervals, 1, 2) == "NOT_SUPPORTED"
+
+
+def test_archive_snapshot_and_missing_minute(tmp_path):
+    archive_fixture(tmp_path)
+    records = study.archive_index(tmp_path)
+    inventory = study.dataset_manifest(tmp_path, records)
+    assert inventory["symbols"] == [
+        {
+            "symbol": "BTCUSDT",
+            "first_bar": "2020-12-01T00:00:00+00:00",
+            "last_bar": "2020-12-01T01:59:00+00:00",
+        }
+    ]
+    minutes = study.read_shard(tmp_path, records[0])
+    assert study._aggregate(minutes, "1h", 60).height == 2
+    missing = minutes.filter(pl.col("time") != datetime(2020, 12, 1, 0, 30, tzinfo=UTC))
+    assert study._aggregate(missing, "1h", 60).height == 1
+
+
+def test_cli_smoke_on_offline_archive(tmp_path):
+    root, output = tmp_path / "archive", tmp_path / "runs"
+    archive_fixture(root)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "barlab.confluence.study",
+            "--window",
+            "dev",
+            "--archive-root",
+            str(root),
+            "--out",
+            str(output),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (output / "dev/outcomes.parquet").is_file()
+    summary = (output / "dev/summary.md").read_text()
+    assert "trend_structure_1d" in summary and "no TEST verdict" in summary
+    assert "TEST verdict:" not in summary

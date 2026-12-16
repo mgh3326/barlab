@@ -288,6 +288,7 @@ def _scan(
     min_height_atr: float,
     rim_tolerance: float,
     rejection_counts: dict[str, int],
+    include_outcomes: bool,
 ) -> Iterator[dict[str, object]]:
     """Scan in signed prices, so a top is a reflected bottom."""
     times, values = (bars[column].to_list() for column in ("time", "value"))
@@ -327,10 +328,7 @@ def _scan(
     ) -> Iterator[dict[str, object]]:
         neck = highs[pair.neckline]
         height = neck - min(lows[pair.left], lows[pair.right])
-        left_count, left_share = _swing_measure(lows, pair.left, pair.right, height)
-        right_count, right_share = _swing_measure(lows, pair.right, pair.left, height)
         stop = math.nextafter(lows[pair.right], -math.inf)
-        minimum, maximum = neck + 0.5 * height, neck + height
         reason = reason_for(pair, index + 1)
         if reason is not None:
             rejection_counts[reason] += 1
@@ -349,21 +347,29 @@ def _scan(
             "decision_date": times[index],
             "left_date": times[pair.left],
             "left_price": sign * lows[pair.left],
-            "left_near_count": left_count,
-            "left_near_share": left_share,
             "right_date": times[pair.right],
             "right_price": sign * lows[pair.right],
-            "right_near_count": right_count,
-            "right_near_share": right_share,
             "neckline_date": times[pair.neckline],
             "neckline": sign * neck,
             "height": height,
             "breakout_date": times[index] if confirmed else None,
             "breakout_close": originals[index] if confirmed else None,
             "stop": sign * stop,
-            "minimum_target": sign * minimum,
-            "maximum_target": sign * maximum,
         }
+        if not include_outcomes:
+            yield common
+            return
+        left_count, left_share = _swing_measure(lows, pair.left, pair.right, height)
+        right_count, right_share = _swing_measure(lows, pair.right, pair.left, height)
+        minimum, maximum = neck + 0.5 * height, neck + height
+        common.update(
+            left_near_count=left_count,
+            left_near_share=left_share,
+            right_near_count=right_count,
+            right_near_share=right_share,
+            minimum_target=sign * minimum,
+            maximum_target=sign * maximum,
+        )
         if state != "completed":
             yield common
             return
@@ -445,9 +451,12 @@ def _scan(
                                 )
                                 <= -_PRIOR_MOVE
                             )
-                            if active is not None:
-                                count_unresolved(active, index + 1)
-                            active = _Pair(left, right, neck, left_start, prior)
+                            if include_outcomes or right - left >= min_low_separation:
+                                if active is not None:
+                                    count_unresolved(active, index + 1)
+                                active = _Pair(left, right, neck, left_start, prior)
+                            else:
+                                rejection_counts["too_close"] += 1
                 previous_low = right
             flat_start = index
 
@@ -457,7 +466,10 @@ def _scan(
             count_unresolved(active, index + 1)
             active = None
             continue
-        confirmed = closes[index] > highs[active.neckline]
+        # Evidence waits for the full right-side window. The legacy outcome
+        # scan preserves its breakout convention for existing callers.
+        right_confirmed = include_outcomes or index >= active.right + pivot_order
+        confirmed = right_confirmed and closes[index] > highs[active.neckline]
         if confirmed or index == bars.height - 1:
             if floor == 0 or (_average_value(values, index, _WINDOW) or 0) >= floor:
                 for row in records(active, index, confirmed):
@@ -576,12 +588,14 @@ def detect_patterns_detailed(
     atr_period: int = _DEFAULT_ATR_PERIOD,
     min_height_atr: float = _DEFAULT_MIN_HEIGHT_ATR,
     rim_tolerance: float = _DEFAULT_RIM_TOLERANCE,
+    include_outcomes: bool = True,
 ) -> DoubleReversalRun:
     """Return one row per completed entry style or per forming/rejected pair.
 
     Returns and costs are fractions. Outcomes run from entry through the
     close 20 bars later, the mark for any position still open. The baseline
     uses the existing market close-to-close return from the entry date.
+    With include_outcomes=False, emit one row per pair after full pivot confirmation.
     Rejection counts classify each candidate pair under the first rule it
     fails, in ``REJECTION_REASONS`` order.
     """
@@ -608,7 +622,7 @@ def detect_patterns_detailed(
             skipped.add(symbol)
             continue
         skipped.discard(symbol)
-        tick = _observed_tick(group)
+        tick = _observed_tick(group) if include_outcomes else 0.0
         for sign in (1, -1):
             rows.extend(
                 {"symbol": symbol, "timeframe": timeframe, **row}
@@ -625,11 +639,14 @@ def detect_patterns_detailed(
                     min_height_atr,
                     rim_tolerance,
                     rejection_counts,
+                    include_outcomes,
                 )
             )
     if not include_rejected:
         rows = [row for row in rows if row.get("state") != "rejected_too_small"]
-    if any(row.get("forward_return_20") is not None for row in rows):
+    if include_outcomes and any(
+        row.get("forward_return_20") is not None for row in rows
+    ):
         series = _symbol_series(canonical, need_values=min_average_value > 0)
         baselines = {}
         for row in rows:
@@ -648,7 +665,7 @@ def detect_patterns_detailed(
                 signed = baseline if row["direction"] == "bullish" else -baseline
                 row["baseline_return_20"] = signed
                 row["excess_return_20"] = row["forward_return_20"] - signed
-    adam, eve = _calibrate_shapes(rows)
+    adam, eve = _calibrate_shapes(rows) if include_outcomes else (None, None)
     return DoubleReversalRun(
         patterns=pl.DataFrame(rows, schema=PATTERN_SCHEMA),
         bars=canonical,

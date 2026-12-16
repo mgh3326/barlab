@@ -141,6 +141,7 @@ def _record(
     closes: list[float],
     *,
     forming: bool,
+    include_outcomes: bool,
 ) -> dict[str, object]:
     head_stop = pattern.head.price
     shoulder_stop = pattern.right_shoulder.price
@@ -165,9 +166,14 @@ def _record(
         record[f"{name}_date"] = times[swing.index]
         record[f"{name}_price"] = swing.price
     if forming:
-        return record | {"forward_return_20_reason": "not_completed"}
+        return record | (
+            {"forward_return_20_reason": "not_completed"} if include_outcomes else {}
+        )
 
     close = closes[index]
+    record.update(breakout_date=times[index], breakout_close=close)
+    if not include_outcomes:
+        return record
     target = close + sign * pattern.height
     outcomes = _outcomes(pattern, bars, index, sign, target, head_stop, shoulder_stop)
     forward = _forward_fields(closes, index, windows=(_WINDOW,), drawdown_window=0)
@@ -182,8 +188,6 @@ def _record(
     )
     forward_return = forward["forward_return_20"]
     return record | {
-        "breakout_date": times[index],
-        "breakout_close": close,
         "height_pct": 100 * pattern.height / close,
         "target": target,
         "forward_return_20": sign * forward_return
@@ -206,6 +210,7 @@ def _scan(
     sign: int,
     min_average_value: float,
     include_rejected: bool,
+    include_outcomes: bool,
 ) -> list[dict[str, object]]:
     times, highs, lows, closes, values = (
         bars[column].to_list() for column in ("time", "high", "low", "close", "value")
@@ -255,6 +260,7 @@ def _scan(
                         times,
                         closes,
                         forming=False,
+                        include_outcomes=include_outcomes,
                     )
                 )
             used_through = index
@@ -277,6 +283,7 @@ def _scan(
                     times,
                     closes,
                     forming=True,
+                    include_outcomes=include_outcomes,
                 )
             )
     return records
@@ -288,6 +295,7 @@ def detect_patterns_detailed(
     timeframe: str = "1d",
     min_average_value: float = 0,
     include_rejected: bool = False,
+    include_outcomes: bool = True,
 ) -> DetectionRun:
     """Return patterns and data quality counts using the diamond return conventions."""
     if min_average_value < 0:
@@ -304,12 +312,18 @@ def detect_patterns_detailed(
             rows.extend(
                 {"symbol": symbol, "timeframe": timeframe, **record}
                 for record in _scan(
-                    group, kind, direction, sign, min_average_value, include_rejected
+                    group,
+                    kind,
+                    direction,
+                    sign,
+                    min_average_value,
+                    include_rejected,
+                    include_outcomes,
                 )
             )
 
     baselines = {}
-    if rows:
+    if include_outcomes and rows:
         series = _symbol_series(canonical, need_values=min_average_value > 0)
         for row in rows:
             if row.get("forward_return_20") is None:

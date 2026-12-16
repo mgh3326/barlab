@@ -184,6 +184,7 @@ def _record(
     closes: list,
     index: int,
     sign: int,
+    include_outcomes: bool,
 ) -> dict[str, object]:
     upper_start, lower_start = pattern.boundaries(pattern.start)
     upper, lower = pattern.boundaries(index)
@@ -219,9 +220,12 @@ def _record(
     if upper - lower < height * 0.25:
         return row | {"state": "late"}
 
-    target = close + sign * height
     line_stop = lower if sign > 0 else upper
     swing_stop = pattern.last_low.price if sign > 0 else pattern.last_high.price
+    row.update(state="completed", line_stop=line_stop, swing_stop=swing_stop)
+    if not include_outcomes:
+        return row
+    target = close + sign * height
     outcomes = _outcomes(pattern, bars, index, sign, target, line_stop, swing_stop)
     column = "high" if sign > 0 else "low"
     bars_to_target = next(
@@ -235,10 +239,7 @@ def _record(
     available = len(closes) - index - 1
     swing_risk = sign * (close - swing_stop)
     return row | {
-        "state": "completed",
         "target": target,
-        "line_stop": line_stop,
-        "swing_stop": swing_stop,
         "line_reward_risk": height / (sign * (close - line_stop)),
         "swing_reward_risk": height / swing_risk if swing_risk > 0 else None,
         "forward_return_20": sign * (closes[index + _WINDOW] / close - 1)
@@ -257,7 +258,10 @@ def _record(
 
 
 def _scan(
-    bars: pl.DataFrame, min_average_value: float, include_rejected: bool
+    bars: pl.DataFrame,
+    min_average_value: float,
+    include_rejected: bool,
+    include_outcomes: bool,
 ) -> list[dict[str, object]]:
     times, highs, lows, closes, values = (
         bars[column].to_list() for column in ("time", "high", "low", "close", "value")
@@ -304,13 +308,15 @@ def _scan(
         sign = 1 if close > upper else -1 if close < lower else 0
         if sign:
             if eligible(index) and (active.has_prior_trend or include_rejected):
-                records.append(_record(active, bars, times, closes, index, sign))
+                records.append(
+                    _record(active, bars, times, closes, index, sign, include_outcomes)
+                )
             active = None
             pivots.clear()
 
     index = bars.height - 1
     if active is not None and active.has_prior_trend and eligible(index):
-        records.append(_record(active, bars, times, closes, index, 0))
+        records.append(_record(active, bars, times, closes, index, 0, include_outcomes))
     return records
 
 
@@ -320,6 +326,7 @@ def detect_patterns_detailed(
     timeframe: str = "1d",
     min_average_value: float = 0,
     include_rejected: bool = False,
+    include_outcomes: bool = True,
 ) -> DetectionRun:
     """Scan canonical bars and measure signed outcomes over the next 20 bars."""
     if min_average_value < 0:
@@ -334,10 +341,14 @@ def detect_patterns_detailed(
         skipped.discard(symbol)
         rows.extend(
             {"symbol": symbol, "timeframe": timeframe, **record}
-            for record in _scan(group, min_average_value, include_rejected)
+            for record in _scan(
+                group, min_average_value, include_rejected, include_outcomes
+            )
         )
 
-    if any(row.get("forward_return_20") is not None for row in rows):
+    if include_outcomes and any(
+        row.get("forward_return_20") is not None for row in rows
+    ):
         series = _symbol_series(canonical, need_values=min_average_value > 0)
         baselines = {}
         for row in rows:

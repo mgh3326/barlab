@@ -45,12 +45,12 @@
     }
   ],
   "hashes": {
-    "code_sha": "993cc7dd7441d5e4889d5fd73693cf4feb78569a",
+    "code_sha": "40ed1357bd18aea81c700437e5061526b3a38c0b",
     "cost_table_sha256": "7f3f6b6203032d843fb00597128ff751d0feece7cbc5e0ddd79db6641016f3db",
     "dataset_manifest": {
       "snapshot_sha256": "301e6e872f6e90c0846aca17376d96ae20a10a732822c49d0c37f40daa1497fb"
     },
-    "evaluation_contract_sha256": "c86a136556088baf07d3a434d11e0e3deb7b898e8ecdc6d69de3b4582c131990",
+    "evaluation_contract_sha256": "d0d65dc53ad637e321a8972d3a8d3efb0ad2b7077bec04b04a19657eb809f35f",
     "policy_content_sha256": "3f3e5abea806b872a3a5f835b295b1305675038b786f8379ce59aba6ac17b9a2",
     "policy_version": "auto_trader 83c6ce8 experiment-split-leakage-rules",
     "prereg_sha256": "05c77af055b2ced06e160e7d7b03c14caad6f8e52acc2da355f51cabebebe2a4"

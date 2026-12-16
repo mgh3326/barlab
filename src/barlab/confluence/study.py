@@ -159,7 +159,17 @@ def read_shard(root: Path, record: dict) -> pl.DataFrame:
     )
     if frame.height != record["rows"] or frame.is_empty():
         raise ValueError(f"archive row count mismatch: {record['path']}")
+    if any(frame.null_count().row(0)):
+        raise ValueError(f"archive contains null fields: {record['path']}")
     raw = pl.col("raw")
+    if frame.select(
+        pl.when(raw >= 10**14)
+        .then(raw % 60_000_000)
+        .otherwise(raw % 60_000)
+        .ne(0)
+        .any()
+    ).item():
+        raise ValueError(f"archive has non-minute timestamps: {record['path']}")
     millis = pl.when(raw >= 10**14).then(raw // 1000).otherwise(raw)
     frame = frame.with_columns(
         pl.from_epoch(millis, time_unit="ms").dt.replace_time_zone("UTC").alias("time"),
@@ -316,6 +326,7 @@ def _cache_key(records: list[dict]) -> str:
                 {key: row[key] for key in ("path", "sha256", "rows")} for row in records
             ],
             "code": [hashlib.sha256(path.read_bytes()).hexdigest() for path in files],
+            "prereg": hashlib.sha256(PRE_REG.read_bytes()).hexdigest(),
             "null_seeds": NULL_SEEDS,
         }
     )[:20]
@@ -375,9 +386,10 @@ def _bootstrap(frame: pl.DataFrame, bucket_column: str, tf: str):
     distributions["B3-B0"] = means[:, 3] - means[:, 0]
     intervals = {}
     for bucket, values in distributions.items():
-        values = values[np.isfinite(values)]
         intervals[bucket] = (
-            tuple(np.quantile(values, [0.025, 0.975])) if len(values) else (None, None)
+            tuple(np.quantile(values, [0.025, 0.975]))
+            if len(values) and np.isfinite(values).all()
+            else (None, None)
         )
     return intervals, distributions
 
@@ -523,8 +535,16 @@ def run(args: argparse.Namespace) -> int:
         for target, path in zip(null_paths, synthetics, strict=True):
             target.append(path)
     real = pl.concat([pl.read_parquet(path) for path in real_paths])
+    null_columns = [
+        "tf",
+        "evidence_type",
+        "bucket_trend_structure_1d",
+        "outcome_status",
+        "net_r",
+    ]
     synthetic = [
-        pl.concat([pl.read_parquet(path) for path in paths]) for paths in null_paths
+        pl.concat([pl.read_parquet(path, columns=null_columns) for path in paths])
+        for paths in null_paths
     ]
     _write_parquet(real, out / "outcomes.parquet")
     text = statistics(real, synthetic, args.window)

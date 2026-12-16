@@ -125,3 +125,10 @@ def test_entry_never_precedes_availability_and_missing_bars_are_unknown():
     result = label_outcomes(event(), {"1h": data})
     assert result["outcome_status"][0] == "missing_bar"
     assert result["net_r"][0] is None
+
+
+def test_risk_exactly_at_minimum_is_not_skipped():
+    result = label_outcomes(
+        event(invalidation=99.9), {"1h": bars([(100, 100.21, 99.95, 100.2)])}
+    )
+    assert result["outcome_status"][0] == "closed"

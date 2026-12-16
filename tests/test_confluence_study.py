@@ -193,3 +193,26 @@ def test_cli_smoke_on_offline_archive(tmp_path):
     summary = (output / "dev/summary.md").read_text()
     assert "trend_structure_1d" in summary and "no TEST verdict" in summary
     assert "TEST verdict:" not in summary
+
+
+def test_week_bootstrap_does_not_hide_resamples_with_empty_buckets():
+    frame = pl.DataFrame(
+        [
+            {
+                "tf": "1h",
+                "outcome_status": "closed",
+                "bucket": "B0",
+                "net_r": 0.0,
+                "decision_at": datetime(2024, 1, 1, tzinfo=UTC),
+            },
+            {
+                "tf": "1h",
+                "outcome_status": "closed",
+                "bucket": "B3",
+                "net_r": 1.0,
+                "decision_at": datetime(2024, 1, 8, tzinfo=UTC),
+            },
+        ]
+    )
+    intervals, _ = study._bootstrap(frame, "bucket", "1h")
+    assert intervals["B3-B0"] == (None, None)

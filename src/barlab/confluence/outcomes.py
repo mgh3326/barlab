@@ -87,7 +87,8 @@ def label_outcomes(
             result["outcome_status"] = "invalid_risk"
             results.append(result)
             continue
-        if risk < MIN_RISK_FRACTION * entry:
+        minimum_risk = MIN_RISK_FRACTION * entry
+        if risk < minimum_risk and not math.isclose(risk, minimum_risk, rel_tol=1e-12):
             result["outcome_status"] = "tiny_risk"
             results.append(result)
             continue

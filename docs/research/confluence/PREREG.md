@@ -68,7 +68,8 @@ For each timeframe and bucket report the number of closed outcomes, mean
 net R, a 95% percentile interval from 10,000 UTC-week cluster bootstrap
 resamples, and T1/T2 hit rates. The primary comparison is B3 mean net R minus
 B0 mean net R, using the same resampled weeks for both buckets. The bootstrap
-seed is 9258. A synthetic baseline uses the existing five-bar moving-block
+interval is undefined if any resample has no observations for a required
+bucket. The bootstrap seed is 9258. A synthetic baseline uses the existing five-bar moving-block
 price bootstrap on each symbol's 1h bars, rebuilding higher timeframes and
 rerunning the same event and outcome definitions for seeds 925800–925819.
 Report its B3 mean distribution and the existing expected-maximum-|t| luck

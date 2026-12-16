@@ -189,12 +189,11 @@ def _record(
     closes: list[float],
     index: int,
     state: str,
+    include_outcomes: bool,
 ) -> dict[str, object]:
     upper, lower = shape.boundaries(index)
     forming = state == "forming"
     breakout = None if forming else index
-    forward = _forward_fields(closes, breakout, windows=(_WINDOW,), drawdown_window=0)
-    raw_return = forward["forward_return_20"]
     record = {
         "kind": shape.kind,
         "state": state,
@@ -208,18 +207,26 @@ def _record(
         "breakout_close": None if forming else closes[index],
         "upper_boundary": upper,
         "lower_boundary": lower,
-        "forward_return_20": pole.sign * raw_return if raw_return is not None else None,
-        "forward_return_20_reason": forward["forward_return_20_reason"],
     }
     anchors = (pole.start, pole.end, *shape.upper, *shape.lower)
     for name, anchor in zip(_ANCHORS, anchors, strict=True):
         record[f"{name}_date"] = times[anchor.index]
         record[f"{name}_price"] = anchor.price
     if not forming:
+        record["opposite_stop"] = lower if pole.sign == 1 else upper
+    if not include_outcomes:
+        return record
+    forward = _forward_fields(closes, breakout, windows=(_WINDOW,), drawdown_window=0)
+    raw_return = forward["forward_return_20"]
+    record.update(
+        forward_return_20=pole.sign * raw_return if raw_return is not None else None,
+        forward_return_20_reason=forward["forward_return_20_reason"],
+    )
+    if not forming:
         close = closes[index]
         target = close + pole.sign * pole.length
         stops = {
-            "opposite": lower if pole.sign == 1 else upper,
+            "opposite": record["opposite_stop"],
             "midpoint": (upper + lower) / 2,
         }
         record["target"] = target
@@ -231,7 +238,10 @@ def _record(
 
 
 def _scan(
-    bars: pl.DataFrame, min_average_value: float, include_rejected: bool
+    bars: pl.DataFrame,
+    min_average_value: float,
+    include_rejected: bool,
+    include_outcomes: bool,
 ) -> list[dict[str, object]]:
     times, highs, lows, closes, values = (
         bars[column].to_list() for column in ("time", "high", "low", "close", "value")
@@ -289,7 +299,7 @@ def _scan(
                     average is not None and average >= min_average_value
                 ):
                     records.append(
-                        _record(pole, shape, bars, times, closes, index, state)
+                        _record(pole, shape, bars, times, closes, index, state, include_outcomes)
                     )
                 if state == "completed":
                     used_through = index
@@ -333,6 +343,7 @@ def detect_patterns_detailed(
     timeframe: str = "1d",
     min_average_value: float = 0,
     include_rejected: bool = False,
+    include_outcomes: bool = True,
 ) -> DetectionRun:
     """Find continuation patterns from close-to-close poles and OHLC boundaries."""
     if min_average_value < 0:
@@ -347,10 +358,10 @@ def detect_patterns_detailed(
         skipped.discard(symbol)
         rows.extend(
             {"symbol": symbol, "timeframe": timeframe, **record}
-            for record in _scan(group, min_average_value, include_rejected)
+            for record in _scan(group, min_average_value, include_rejected, include_outcomes)
         )
     baselines = {}
-    if rows:
+    if include_outcomes and rows:
         series = _symbol_series(canonical, need_values=min_average_value > 0)
         for row in rows:
             forward = row["forward_return_20"]

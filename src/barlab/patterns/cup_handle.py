@@ -278,6 +278,8 @@ def resample_minute_bars(
         offset = "0h"
     elif timeframe == "1d":
         offset = "15h"  # KST midnight is 15:00 UTC on the prior date.
+    elif timeframe == "1w":
+        offset = "-9h"  # KST Monday midnight is Sunday 15:00 UTC.
     elif timeframe == "4h":
         offset = "3h"  # KST 00/04/08/12/16/20 are UTC 15/19/23/03/07/11.
     else:
@@ -386,6 +388,7 @@ def _pattern_record(
     liquidity_window: int,
     forward_windows: Sequence[int],
     drawdown_window: int,
+    include_outcomes: bool,
 ) -> dict[str, object]:
     cup = handle.cup
     cup_length = handle.right_index - cup.left_index + 1
@@ -414,14 +417,15 @@ def _pattern_record(
         "average_value_20": _average_value(values, decision_index, 20),
         "prior_advance": cup.prior_advance,
     }
-    record.update(
-        _forward_fields(
-            closes,
-            breakout_index,
-            windows=forward_windows,
-            drawdown_window=drawdown_window,
+    if include_outcomes:
+        record.update(
+            _forward_fields(
+                closes,
+                breakout_index,
+                windows=forward_windows,
+                drawdown_window=drawdown_window,
+            )
         )
-    )
     return {name: record.get(name) for name in PATTERN_COLUMNS}
 
 
@@ -448,6 +452,7 @@ def _scan_symbol(
     include_rejected: bool,
     forward_windows: Sequence[int],
     drawdown_window: int,
+    include_outcomes: bool,
 ) -> list[dict[str, object]]:
     times = [_as_utc(row["time"]) for row in rows]
     highs = [_positive(row["high"], "high") for row in rows]
@@ -486,6 +491,7 @@ def _scan_symbol(
                 liquidity_window=liquidity_window,
                 forward_windows=forward_windows,
                 drawdown_window=drawdown_window,
+                include_outcomes=include_outcomes,
             )
         )
 
@@ -762,6 +768,7 @@ def detect_patterns_detailed(
     include_rejected: bool = False,
     forward_windows: Sequence[int] = (5, 10, 20),
     drawdown_window: int = 20,
+    include_outcomes: bool = True,
 ) -> DetectionRun:
     """Detect patterns and report the market-level cleaning counts.
 
@@ -829,6 +836,7 @@ def detect_patterns_detailed(
                     include_rejected=include_rejected,
                     forward_windows=forward_windows,
                     drawdown_window=drawdown_window,
+                    include_outcomes=include_outcomes,
                 )
             )
     # A symbol whose every bar was invalid has an empty remaining series; it

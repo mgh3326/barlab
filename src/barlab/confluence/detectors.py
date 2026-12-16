@@ -601,14 +601,10 @@ def detect_level_events(
         )
 
     breakout_state: dict[int, dict[str, object]] = {}
+    active: list[LevelZone] = []
     for index, row in enumerate(rows):
         decision_at = row.time + bar_width
-        active = [
-            level
-            for level in levels
-            if level.active_index < index
-            or level.active_index == index
-        ]
+        active.extend(activated_at.get(index, []))
         for level in active:
             support = level.side == "support"
             direction = "bull" if support else "bear"
@@ -635,13 +631,12 @@ def detect_level_events(
                         detector="horizontal_level_sweep",
                     )
                 )
-                continue
 
             enters = row.low <= level.zone_hi and row.high >= level.zone_lo
             closes_original_side = (
                 row.close > level.zone_hi if support else row.close < level.zone_lo
             )
-            if enters and closes_original_side:
+            if not swept and enters and closes_original_side:
                 events.append(
                     _base_event(
                         symbol=symbol,

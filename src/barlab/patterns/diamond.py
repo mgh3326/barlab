@@ -183,14 +183,13 @@ def _record(
     sign: int,
     times: list[datetime],
     closes: list[float],
+    include_outcomes: bool,
 ) -> dict[str, object]:
     close = closes[index]
     high, low = diamond.upper[1].price, diamond.lower[1].price
     height = high - low
-    target = close + sign * height
     apex_stop = low if sign == 1 else high
     swing_stop = diamond.last_low.price if sign == 1 else diamond.last_high.price
-    available = len(closes) - index - 1
     record = {
         "kind": diamond.kind,
         "state": "completed" if diamond.kind else "rejected_no_prior_trend",
@@ -200,19 +199,25 @@ def _record(
         "breakout_close": close,
         "height": height,
         "height_pct": 100 * height / close,
-        "target": target,
         "apex_stop": apex_stop,
         "swing_stop": swing_stop,
-        "forward_return_20": sign * (closes[index + _WINDOW] / close - 1)
-        if available >= _WINDOW
-        else None,
-        "forward_return_20_reason": f"only_{available}_bars_after_breakout"
-        if available < _WINDOW
-        else None,
     }
     for name, swing in zip(_ANCHORS, (*diamond.upper, *diamond.lower), strict=True):
         record[f"{name}_date"] = times[swing.index]
         record[f"{name}_price"] = swing.price
+    if not include_outcomes:
+        return record
+    target = close + sign * height
+    available = len(closes) - index - 1
+    record.update(
+        target=target,
+        forward_return_20=sign * (closes[index + _WINDOW] / close - 1)
+        if available >= _WINDOW
+        else None,
+        forward_return_20_reason=f"only_{available}_bars_after_breakout"
+        if available < _WINDOW
+        else None,
+    )
     return record | _outcomes(diamond, bars, index, sign, target, apex_stop, swing_stop)
 
 
@@ -220,6 +225,7 @@ def _scan(
     bars: pl.DataFrame,
     min_average_value: float,
     include_rejected: bool,
+    include_outcomes: bool,
 ) -> list[dict[str, object]]:
     times, highs, lows, closes, values = (
         bars[column].to_list() for column in ("time", "high", "low", "close", "value")
@@ -261,7 +267,9 @@ def _scan(
                 if min_average_value == 0 or (
                     average is not None and average >= min_average_value
                 ):
-                    records.append(_record(active, bars, index, sign, times, closes))
+                    records.append(
+                        _record(active, bars, index, sign, times, closes, include_outcomes)
+                    )
             used_through = index
             active = None
         elif (
@@ -277,6 +285,7 @@ def detect_patterns_detailed(
     timeframe: str = "1d",
     min_average_value: float = 0,
     include_rejected: bool = False,
+    include_outcomes: bool = True,
 ) -> DetectionRun:
     """Find close-confirmed diamonds and compare signed returns to the market.
 
@@ -296,11 +305,11 @@ def detect_patterns_detailed(
         skipped.discard(symbol)
         rows.extend(
             {"symbol": symbol, "timeframe": timeframe, **record}
-            for record in _scan(group, min_average_value, include_rejected)
+            for record in _scan(group, min_average_value, include_rejected, include_outcomes)
         )
 
     baselines = {}
-    if rows:
+    if include_outcomes and rows:
         series = _symbol_series(canonical, need_values=min_average_value > 0)
         for row in rows:
             if row["forward_return_20"] is None:

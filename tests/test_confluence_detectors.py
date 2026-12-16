@@ -327,3 +327,15 @@ def test_neckline_retest_positive_negative_and_close_equal_boundary():
         frame_from_rows(negative_rows), [source], market="crypto", tf="1h"
     )
     assert not negative
+
+
+def test_fakeout_can_return_with_a_wick_past_the_broken_level():
+    rows = resistance_level_rows()
+    level = detect_level_events("X", rows, market="crypto", tf="1h", bar_width=WIDTH).zones[0]
+    low, high = level["zone_lo"], level["zone_hi"]
+    rows[24] = Bar(rows[24].time, high + 1, high + 2, 100, high + 1)
+    rows[25] = Bar(rows[25].time, high + 1, high + 3, 100, low - 1)
+    result = detect_level_events("X", rows, market="crypto", tf="1h", bar_width=WIDTH)
+    fakeout, = [event for event in result.events if event["evidence_type"] == "fakeout"]
+    assert fakeout["decision_at"] == rows[25].time + WIDTH
+    assert fakeout["invalidation"] == high + 3

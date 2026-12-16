@@ -235,23 +235,12 @@ def detect_pattern_events(
         run = module.detect_patterns_detailed(
             bars,
             timeframe=tf,
+            include_outcomes=False,
             **_detector_kwargs(module_name, market),
         )
-        seen_double_pairs: set[tuple[object, ...]] = set()
         for row in run.patterns.iter_rows(named=True):
             if row.get("state") != "completed":
                 continue
-            if module_name == "double_top_bottom":
-                key = (
-                    row.get("symbol"),
-                    row.get("left_date"),
-                    row.get("right_date"),
-                    row.get("neckline_date"),
-                    row.get("breakout_date"),
-                )
-                if key in seen_double_pairs:
-                    continue
-                seen_double_pairs.add(key)
             mapped = _pattern_kind_direction(module_name, row)
             if mapped is None:
                 continue
@@ -405,9 +394,7 @@ def _trend_states(bars: pl.DataFrame, tf: str) -> pl.DataFrame:
         for pivot in strict_pivots(bar_rows):
             by_confirmation.setdefault(pivot.confirmed_index, []).append(pivot)
         closes = [float(row["close"]) for row in rows]
-        confirmed: list[Any] = []
         for index, row in enumerate(rows):
-            confirmed.extend(by_confirmation.get(index, []))
             for pivot in by_confirmation.get(index, []):
                 target = highs if pivot.is_high else lows
                 target.append((pivot.index, pivot.price))
@@ -479,15 +466,12 @@ def _join_trend(events: pl.DataFrame, bars: pl.DataFrame, tf: str) -> pl.DataFra
 def _invalidated_at(
     zone: Mapping[str, object],
     bars_by_symbol: Mapping[str, list[dict[str, object]]],
-    width: timedelta,
 ) -> datetime | None:
-    if zone["zone_kind"] == "level":
-        return None
     rows = bars_by_symbol.get(str(zone["symbol"]), [])
     direction = str(zone["direction"])
     invalidation = float(zone["invalidation"])
     for row in rows:
-        close_time = row["time"] + width
+        close_time = row["_close_time"]
         if close_time <= zone["available_at"]:
             continue
         if direction == "bull" and row["close"] < invalidation:
@@ -515,15 +499,24 @@ def _add_zone_flags(
     zones: list[dict[str, object]],
     bars_by_tf: Mapping[str, pl.DataFrame],
 ) -> pl.DataFrame:
+    htf_bars = {
+        tf: _bars_index(bars_by_tf[tf], BAR_WIDTHS[tf])
+        for tf in CONTEXT_TIMEFRAMES
+    }
+    event_prices = {
+        (tf, symbol, row["_close_time"]): float(row["close"])
+        for tf in CONTEXT_TARGET_TIMEFRAMES
+        if tf in bars_by_tf
+        for symbol, rows in _bars_index(bars_by_tf[tf], BAR_WIDTHS[tf]).items()
+        for row in rows
+    }
     zone_rows: list[dict[str, object]] = []
     for zone in zones:
         tf = str(zone["tf"])
         if tf not in CONTEXT_TIMEFRAMES or tf not in bars_by_tf:
             continue
         item = dict(zone)
-        item["_invalidated_at"] = _invalidated_at(
-            item, _bars_index(bars_by_tf[tf], BAR_WIDTHS[tf]), BAR_WIDTHS[tf]
-        )
+        item["_invalidated_at"] = _invalidated_at(item, htf_bars[tf])
         zone_rows.append(item)
     by_symbol: dict[str, list[dict[str, object]]] = {}
     for zone in zone_rows:
@@ -534,8 +527,11 @@ def _add_zone_flags(
         if row["tf"] not in CONTEXT_TARGET_TIMEFRAMES:
             flags.append(None)
             continue
-        price = (float(row["zone_lo"]) + float(row["zone_hi"])) / 2
         decision = row["decision_at"]
+        price = event_prices.get((row["tf"], row["symbol"], decision))
+        if price is None:
+            flags.append(None)
+            continue
         inside = False
         for zone in by_symbol.get(str(row["symbol"]), []):
             if zone["available_at"] > decision:
@@ -556,7 +552,7 @@ def add_higher_timeframe_context(
     bars_by_tf: Mapping[str, pl.DataFrame],
     zones: list[dict[str, object]],
 ) -> pl.DataFrame:
-    """Attach closed-bar 1d/1w context to 1h/4h events."""
+    """Attach closed-bar 1d/1w context at the confirming 1h/4h close price."""
     if events.is_empty():
         return _empty_events_frame()
     missing = [tf for tf in CONTEXT_TIMEFRAMES if tf not in bars_by_tf]
@@ -582,7 +578,8 @@ def build_events(
 
     ``bars_by_tf`` contains resampled closed bars. 1d and 1w bars are required
     even when only 1h/4h rows are requested, because their closed-bar context is
-    joined onto those events.
+    joined onto those events. The optional date bounds include closes in
+    the interval `(start, end]`.
     """
     unknown = set(output_tfs) - set(SUPPORTED_TIMEFRAMES)
     if unknown:
@@ -596,8 +593,8 @@ def build_events(
         row
         for tf in output_tfs
         for row in detections[tf].events
-        if (start is None or row["decision_at"] >= start)
-        and (end is None or row["decision_at"] < end)
+        if (start is None or row["decision_at"] > start)
+        and (end is None or row["decision_at"] <= end)
     ]
     if not rows:
         return _empty_events_frame()

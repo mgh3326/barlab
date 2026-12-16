@@ -11,10 +11,12 @@ from barlab.confluence.events import (
     EVIDENCE_TYPES,
     WARMUP_DAYS,
     _events_frame,
+    _resample_all,
     _trend_states,
     add_higher_timeframe_context,
     build_events,
     detect_pattern_events,
+    detect_timeframe_events,
     load_minute_bars,
     main,
 )
@@ -77,7 +79,29 @@ def event_row(decision_at, *, symbol="X", tf="1h", zone_lo=95.0, zone_hi=105.0):
     }
 
 
-def test_pattern_detectors_are_adapted_without_outcome_fields():
+def test_pattern_detectors_are_adapted_without_outcome_fields(monkeypatch):
+    from barlab.patterns import (
+        consolidation,
+        cup_handle,
+        diamond,
+        double_top_bottom,
+        flag_pennant,
+        head_shoulders,
+    )
+
+    def unexpected_outcome(*args, **kwargs):
+        pytest.fail("event detection called a forward outcome function")
+
+    for module, helper in (
+        (cup_handle, "_forward_fields"),
+        (diamond, "_outcomes"),
+        (consolidation, "_outcomes"),
+        (head_shoulders, "_outcomes"),
+        (flag_pennant, "_forward_fields"),
+        (double_top_bottom, "_entry_outcomes"),
+    ):
+        monkeypatch.setattr(module, helper, unexpected_outcome)
+
     frames = []
     closes, highs, lows = test_cup_handle._series()
     frames.append(test_cup_handle._frame(closes, highs, lows).with_columns(pl.lit("CUP").alias("symbol")))
@@ -252,12 +276,17 @@ def test_in_htf_zone_respects_zone_activation_and_invalidation_close():
     weekly = pl.DataFrame(schema=BAR_SCHEMA)
     active_time = START + timedelta(days=1)
     invalidated_time = START + timedelta(days=2)
-    events = _events_frame(
-        [
-            event_row(active_time + timedelta(hours=12)),
-            event_row(invalidated_time),
-        ]
-    )
+    decisions = [
+        active_time - timedelta(hours=1),
+        active_time + timedelta(hours=12),
+        active_time + timedelta(hours=13),
+        invalidated_time,
+    ]
+    events = _events_frame([event_row(decision) for decision in decisions])
+    hourly = canonical_frame([
+        (decision - timedelta(hours=1), close, close, close, close)
+        for decision, close in zip(decisions, (100.0, 100.0, 106.0, 100.0), strict=True)
+    ])
     zone = {
         "symbol": "X",
         "tf": "1d",
@@ -270,10 +299,10 @@ def test_in_htf_zone_respects_zone_activation_and_invalidation_close():
     }
     out = add_higher_timeframe_context(
         events,
-        bars_by_tf={"1d": daily, "1w": weekly},
+        bars_by_tf={"1h": hourly, "1d": daily, "1w": weekly},
         zones=[zone],
     )
-    assert out["in_htf_zone"].to_list() == [True, False]
+    assert out["in_htf_zone"].to_list() == [False, True, False, False]
 
 
 def minute_fixture():
@@ -376,3 +405,86 @@ def test_us_sealed_window_aborts_before_any_loader_or_db_call(tmp_path):
                 datetime.combine(SEALED_START, datetime.min.time(), UTC) + timedelta(days=1),
             )
         )
+
+
+@pytest.mark.parametrize("market,offset", [("crypto", 0), ("kr", -9)])
+def test_resample_drops_open_week_and_aligns_to_market_midnight(market, offset):
+    start = START + timedelta(hours=offset)
+    minute_bars = canonical_frame([
+        (start, 100, 101, 99, 100),
+        (start + timedelta(days=7), 100, 151, 99, 150),
+    ])
+    weekly = _resample_all(minute_bars, market=market, output_tfs=("4h",))["1w"]
+    assert weekly.select("time", "close").rows() == [(start, 100.0)]
+
+
+def test_last_closed_bar_is_included_in_requested_date(tmp_path):
+    async def fixture_loader(market, symbols, start, end):
+        rows = []
+        for minute in range(24 * 60):
+            hour = minute // 60
+            low, high = (110, 112) if hour == 23 else (98, 100)
+            rows.append((START + timedelta(minutes=minute), low, high, low, high))
+        return canonical_frame(rows)
+
+    out = tmp_path / "events.parquet"
+    assert main([
+        "--market", "crypto", "--symbols", "X", "--tf", "1h,4h",
+        "--from", "2024-01-01", "--to", "2024-01-01", "--out", str(out),
+    ], minute_loader=fixture_loader) == 0
+    events = pl.read_parquet(out).filter(pl.col("evidence_type") == "fvg")
+    assert events["decision_at"].to_list() == [START + timedelta(days=1)]
+
+
+def test_double_bottom_waits_for_the_right_pivot_bars():
+    from barlab.patterns.double_top_bottom import detect_patterns_detailed
+
+    swings = test_double_top_bottom._SWINGS
+    base = test_double_top_bottom._bars(breakout=False)
+    right = base.height - len(swings["eve"]) + swings["eve"].index(100)
+    first_break = right + 1
+    confirmation = right + 5
+    bars = base.with_row_index("index").with_columns(
+        pl.when(pl.col("index") >= first_break)
+        .then(115)
+        .otherwise(pl.col(column))
+        .alias(column)
+        for column in ("open", "high", "close")
+    ).drop("index")
+
+    def detections(length):
+        return detect_patterns_detailed(
+            bars.head(length), pivot_order=5, include_outcomes=False
+        ).patterns.filter(pl.col("state") == "completed")
+
+    assert detections(confirmation).is_empty()
+    assert detections(confirmation + 1)["breakout_date"].to_list() == [
+        bars["time"][confirmation]
+    ]
+    assert detections(bars.height)["breakout_date"].to_list() == [
+        bars["time"][confirmation]
+    ]
+
+
+def test_structure_evidence_is_reproducible_from_each_closed_prefix():
+    bars = structure_fixture_frame()
+    full = detect_timeframe_events(bars, market="crypto", tf="1h").events
+    assert full
+    for index, moment in enumerate(bars["time"], 1):
+        bar_close = moment + timedelta(hours=1)
+        actual = detect_timeframe_events(bars.head(index), market="crypto", tf="1h").events
+        assert actual == [event for event in full if event["available_at"] <= bar_close]
+
+
+def test_weekly_trend_appears_at_the_close_for_4h_events():
+    week_end = START + timedelta(days=7)
+    weekly = canonical_frame([(START, 100, 101, 99, 100)])
+    daily = pl.DataFrame(schema=BAR_SCHEMA)
+    events = _events_frame([
+        event_row(week_end - timedelta(hours=4), tf="4h"),
+        event_row(week_end, tf="4h"),
+    ])
+    joined = add_higher_timeframe_context(
+        events, bars_by_tf={"1d": daily, "1w": weekly}, zones=[]
+    )
+    assert joined["trend_structure_1w"].to_list() == [None, "range"]

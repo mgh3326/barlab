@@ -182,6 +182,46 @@ def test_dev_reader_never_opens_later_window_shards(tmp_path, monkeypatch):
     assert opened == ["2020-12"]
 
 
+def test_window_boundaries_apply_purge_and_gap_to_events(monkeypatch):
+    start, end = study.WINDOWS["dev"]
+    assert study.GAP >= timedelta(hours=48 * 4)
+    assert study.PURGE >= timedelta(hours=48 * 4)
+    times = [
+        start + study.GAP - timedelta(minutes=1),
+        start + study.GAP,
+        end - study.PURGE - study.GAP - timedelta(minutes=1),
+        end - study.PURGE - study.GAP,
+    ]
+    records = []
+    for moment in times:
+        record = dict.fromkeys(study.events.EVENT_SCHEMA)
+        record.update(
+            symbol="BTCUSDT",
+            market="crypto",
+            tf="1h",
+            evidence_type="fvg",
+            direction="bull",
+            decision_at=moment,
+            available_at=moment,
+            invalidation=90.0,
+        )
+        records.append(record)
+    found = pl.DataFrame(records, schema=study.events.EVENT_SCHEMA)
+    monkeypatch.setattr(study.events, "build_events", lambda *args, **kwargs: found)
+    hours = pl.DataFrame(
+        schema={
+            "symbol": pl.String,
+            "time": pl.Datetime("us", "UTC"),
+            **{
+                name: pl.Float64
+                for name in ("open", "high", "low", "close", "volume", "value")
+            },
+        }
+    )
+    result = study.analyze_hours(hours, "dev")
+    assert result["available_at"].to_list() == times[1:3]
+
+
 def test_cli_smoke_on_offline_archive(tmp_path):
     root, output = tmp_path / "archive", tmp_path / "runs"
     archive_fixture(root)

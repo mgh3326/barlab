@@ -1,0 +1,87 @@
+# Confluence study pre-registration
+
+## Question and universe
+
+For Binance USDT spot symbols present in the supplied minute-store archive,
+do 1h and 4h trigger events whose direction agrees with the higher-timeframe
+trend and whose price is inside a higher-timeframe zone earn better net R
+than triggers with neither property? The dataset manifest identifies every
+symbol, its first and last archived minute, and the archive snapshot. Later
+listings enter only when bars exist. The universe is limited to that archive;
+it is not a claim about all historical or delisted Binance symbols. Bearish
+results are hypothetical directional outcomes, not a claim that spot allows
+short selling.
+
+## Events and buckets
+
+The primary triggers are order_block, fvg, fakeout, sweep, level_touch,
+channel_touch and neckline_retest. Completed `pattern:<kind>` events are
+reported separately as secondary results. Events and context use the existing
+point-in-time confluence definitions. A bullish event agrees with an `up`
+trend and a bearish event agrees with a `down` trend. Other known trend states
+are disagreement; missing trend or zone context is unknown and excluded from
+the affected comparison, with its count reported.
+
+The primary trend is `trend_structure_1d`: B0 has neither agreement nor a
+zone, B1 has agreement only, B2 has a zone only, and B3 has both. Repeat the
+same classification as secondary analysis with `trend_sma_1d`,
+`trend_structure_1w` and `trend_sma_1w`. `in_htf_zone` uses the existing
+higher-timeframe zone definition.
+
+## Entry, exit and cost
+
+Use the same outcome labeller for all events. Enter at the open of the first
+bar whose start is at or after `available_at`. Risk is the absolute difference
+between entry and invalidation. Count and exclude zero or invalid risk and
+risk below 0.1% of entry. The initial stop is the invalidation price. A stop
+is touched by the bar's low for a bullish event or high for a bearish event;
+if the bar opens beyond the active stop, exit at that open. T1 is 1R in the
+event direction: close half and move the stop to entry. T2 is 2R: close the
+remainder. The stop active at the start of a bar takes priority over any
+target touched in that bar; a stop moved by T1 becomes active on the next bar.
+If neither exit completes the trade, close the remainder at the close of the
+48th bar, counting the entry bar. Deduct a 25-basis-point round-trip cost of
+entry notional, converted to R using initial risk. Missing bars and incomplete
+outcome windows are unknown, excluded and counted; they are never treated as
+zero-return trades.
+
+## Windows and isolation
+
+Dates are inclusive in UTC. DEV is 2020-12-01 through 2024-03-31. VALIDATION
+is 2024-04-01 through 2026-06-30 and is **reused** by earlier single-evidence
+studies. TEST is 2026-07-01 through 2026-12-31 and remains sealed. Do not read
+its bars until 2027-01-02 UTC or later, a sealed manifest is present and its
+canonical SHA-256 is supplied to `--test-look`. A registry look must also be
+recorded by the registry owner before a test evaluation.
+
+At each boundary use an eight-UTC-day purge plus an eight-UTC-day gap, each at
+least 48 four-hour bars. For uniform treatment the first eight days and the
+last sixteen days of each window do not supply eligible events; an outcome
+must remain within its window. Trend and zone calculations use only bars from
+the current window; no earlier-window bars warm the next one. A missing
+minute prevents its aggregate hour from being used; a missing hour prevents
+its containing 4h, 1d or 1w bar from being used.
+
+## Estimation and decision
+
+For each timeframe and bucket report the number of closed outcomes, mean
+net R, a 95% percentile interval from 10,000 UTC-week cluster bootstrap
+resamples, and T1/T2 hit rates. The primary comparison is B3 mean net R minus
+B0 mean net R, using the same resampled weeks for both buckets. The bootstrap
+seed is 9258. A synthetic baseline uses the existing five-bar moving-block
+price bootstrap on each symbol's 1h bars, rebuilding higher timeframes and
+rerunning the same event and outcome definitions for seeds 925800–925819.
+Report its B3 mean distribution and the existing expected-maximum-|t| luck
+line over the eight primary bucket × timeframe cells.
+
+Only TEST receives a verdict, separately by timeframe. It is INCONCLUSIVE if
+B3 or B0 has fewer than 30 outcomes. Otherwise it is SUPPORTED only if B3 mean
+net R is positive and its lower 95% bound exceeds zero, B3 minus B0 is at
+least 0.10R and its lower 95% bound exceeds zero, and B3's t statistic is above
+the luck line. Otherwise it is NOT_SUPPORTED. Missing or undefined intervals
+or t statistics cannot satisfy the support conditions. DEV and reused
+VALIDATION describe estimates only, never a verdict.
+
+The tuning budget is at most 12 configurations. The single fixed
+configuration above is the only configuration to be run; no search or
+post-outcome rule changes are planned. No models or preprocessing are fitted.

@@ -46,9 +46,7 @@
   ],
   "hashes": {
     "causal_warmup_decision_sha256": "9162d379f821a41fb7df4f0c72ad39ac1c04bcfe77d1721f532369d16da66e69",
-    "code_sha": {
-      "pending": "Pin the verified implementation commit before rerunning DEV and VALIDATION."
-    },
+    "code_sha": "ded37554d72b165f980e8820debf1ba536c56bf1",
     "cost_table_sha256": "7f3f6b6203032d843fb00597128ff751d0feece7cbc5e0ddd79db6641016f3db",
     "dataset_manifest": {
       "snapshot_sha256": "301e6e872f6e90c0846aca17376d96ae20a10a732822c49d0c37f40daa1497fb"

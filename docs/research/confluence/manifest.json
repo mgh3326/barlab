@@ -46,15 +46,15 @@
   ],
   "hashes": {
     "causal_warmup_decision_sha256": "9162d379f821a41fb7df4f0c72ad39ac1c04bcfe77d1721f532369d16da66e69",
-    "code_sha": "ded37554d72b165f980e8820debf1ba536c56bf1",
+    "code_sha": "e2e8481852d9a98b2d601e5972410707d6f220b4",
     "cost_table_sha256": "7f3f6b6203032d843fb00597128ff751d0feece7cbc5e0ddd79db6641016f3db",
     "dataset_manifest": {
       "snapshot_sha256": "301e6e872f6e90c0846aca17376d96ae20a10a732822c49d0c37f40daa1497fb"
     },
-    "evaluation_contract_sha256": "ffbb04ca35ed7142f89ee546c44d582dc259a957cf5dd6d5f1c9b2ccaaeb632a",
+    "evaluation_contract_sha256": "ac2f9e7f30929986622dd689e63008e6f44155c3689817b21e46a50a84378d5e",
     "policy_content_sha256": "3f3e5abea806b872a3a5f835b295b1305675038b786f8379ce59aba6ac17b9a2",
     "policy_version": "auto_trader 83c6ce8 experiment-split-leakage-rules",
-    "prereg_sha256": "66e767234813981418ce8b36dfb4c888a4fcb26c122d01a64acbcef4f27772a2",
+    "prereg_sha256": "4acbe6cd3f46c5e6104585b359907edb1efbd002fe8751e3931f154679570b99",
     "previous_manifest_sha256": "f05e5a1c0165c50d8f8267ffccaa9736ea9d0620f044481ccd2341b7cfeee65d"
   },
   "hypothesis_id": "H-confluence-9258",

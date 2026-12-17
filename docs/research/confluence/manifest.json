@@ -36,29 +36,33 @@
       "name": "trigger event, direction and invalidation"
     },
     {
-      "available_at": "at the latest higher-timeframe bar close at or before the event decision",
+      "available_at": "closed higher-timeframe bars at or before the event, with causal prior-window warmup",
       "name": "trend_structure_1d, trend_sma_1d, trend_structure_1w, trend_sma_1w"
     },
     {
-      "available_at": "at the event decision using an available, uninvalidated zone",
+      "available_at": "at the event decision from available, uninvalidated real zones and causal history",
       "name": "in_htf_zone"
     }
   ],
   "hashes": {
-    "code_sha": "40ed1357bd18aea81c700437e5061526b3a38c0b",
+    "causal_warmup_decision_sha256": "9162d379f821a41fb7df4f0c72ad39ac1c04bcfe77d1721f532369d16da66e69",
+    "code_sha": {
+      "pending": "Pin the verified implementation commit before rerunning DEV and VALIDATION."
+    },
     "cost_table_sha256": "7f3f6b6203032d843fb00597128ff751d0feece7cbc5e0ddd79db6641016f3db",
     "dataset_manifest": {
       "snapshot_sha256": "301e6e872f6e90c0846aca17376d96ae20a10a732822c49d0c37f40daa1497fb"
     },
-    "evaluation_contract_sha256": "d0d65dc53ad637e321a8972d3a8d3efb0ad2b7077bec04b04a19657eb809f35f",
+    "evaluation_contract_sha256": "ffbb04ca35ed7142f89ee546c44d582dc259a957cf5dd6d5f1c9b2ccaaeb632a",
     "policy_content_sha256": "3f3e5abea806b872a3a5f835b295b1305675038b786f8379ce59aba6ac17b9a2",
     "policy_version": "auto_trader 83c6ce8 experiment-split-leakage-rules",
-    "prereg_sha256": "05c77af055b2ced06e160e7d7b03c14caad6f8e52acc2da355f51cabebebe2a4"
+    "prereg_sha256": "66e767234813981418ce8b36dfb4c888a4fcb26c122d01a64acbcef4f27772a2",
+    "previous_manifest_sha256": "f05e5a1c0165c50d8f8267ffccaa9736ea9d0620f044481ccd2341b7cfeee65d"
   },
   "hypothesis_id": "H-confluence-9258",
   "labels": [
     {
-      "definition": "Entry at first eligible open, stop/T1/T2/deadline and 25 bps round trip as in PREREG",
+      "definition": "First scheduled eligible open, missing entry unknown, stop/T1/T2/deadline and 25 bps round trip as in PREREG",
       "horizon_sessions": 8,
       "name": "net_r"
     }
@@ -130,7 +134,7 @@
     "gap_sessions": 8,
     "purge_sessions": 8,
     "rules_doc": "docs/research/experiment-split-leakage-rules.md",
-    "scheme": "fixed common-date dev, reused validation and sealed test; separate in-window context",
+    "scheme": "fixed dev, reused validation and sealed test; 400-day causal raw-bar context warmup",
     "test": {
       "exposure_audit": "Owner design declares this window sealed; no TEST bar was read in this study before sealing.",
       "kind": "sealed_period",
@@ -141,7 +145,7 @@
       "seal_rule": "Require matching sealed manifest hash, registry look, and UTC date on or after 2027-01-02."
     }
   },
-  "status": "sealed",
+  "status": "draft",
   "stopping_rules": [
     "Never read TEST bars before the sealed manifest, matching hash and 2027-01-02 UTC.",
     "A test look requires registry recording by the registry owner.",
@@ -150,8 +154,8 @@
   "title": "Crypto higher-timeframe trend and zone confluence",
   "tuning_budget": {
     "max_configurations": 12,
-    "notes": "Used: 1 configuration, the PREREG rule table.",
+    "notes": "Used: 1 fixed configuration; review corrections do not add tuned configurations.",
     "search": "No search; one fixed configuration listed in PREREG."
   },
-  "version": 1
+  "version": 2
 }

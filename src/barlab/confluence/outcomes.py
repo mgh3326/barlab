@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import UTC, datetime
 
 import polars as pl
 
@@ -61,8 +61,14 @@ def label_outcomes(
             continue
         key = (str(event["symbol"]), str(event["tf"]))
         times, rows = indexed.get(key, ([], []))
-        start = bisect_left(times, available_at)
-        if start == len(rows):
+        width = BAR_WIDTHS[str(event["tf"])]
+        epoch = datetime(1970, 1, 1, tzinfo=UTC)
+        scheduled = epoch + ((available_at - epoch) // width) * width
+        if scheduled < available_at:
+            scheduled += width
+        start = bisect_left(times, scheduled)
+        if start == len(rows) or times[start] != scheduled:
+            result["outcome_status"] = "missing_bar"
             results.append(result)
             continue
         direction = event["direction"]
@@ -96,7 +102,6 @@ def label_outcomes(
         target1, target2 = entry + sign * risk, entry + sign * 2 * risk
         t1 = False
         gross_r = 0.0
-        width: timedelta = BAR_WIDTHS[str(event["tf"])]
         result["outcome_status"] = "incomplete_window"
         for offset, bar in enumerate(rows[start : start + HORIZON_BARS]):
             if bar["time"] != times[start] + offset * width:

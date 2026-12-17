@@ -281,3 +281,210 @@ def test_week_bootstrap_does_not_hide_resamples_with_empty_buckets():
     )
     intervals, _ = study._bootstrap(frame, "bucket", "1h")
     assert intervals["B3-B0"] == (None, None)
+
+
+@pytest.mark.parametrize("kind", ["fvg", "order_block"])
+@pytest.mark.parametrize("genuine_touches", [False, True])
+def test_primary_events_and_htf_context_exclude_translated_controls(
+    monkeypatch, kind, genuine_touches
+):
+    moment = datetime(2020, 12, 9, 2, tzinfo=UTC)
+    hours = pl.DataFrame(
+        [
+            {
+                "symbol": "X",
+                "time": moment + timedelta(hours=i),
+                "open": 95.0,
+                "high": 96.0,
+                "low": 94.0,
+                "close": 95.0,
+                "volume": 1.0,
+                "value": 95.0,
+            }
+            for i in (-2, -1, 0, 1)
+        ]
+    )
+
+    def item(tf, detector, lo, hi, at):
+        return {
+            "symbol": "X",
+            "market": "crypto",
+            "tf": tf,
+            "evidence_type": kind,
+            "direction": "bull",
+            "decision_at": at,
+            "available_at": at,
+            "zone_lo": lo,
+            "zone_hi": hi,
+            "invalidation": 89.0,
+            "detector": detector,
+        }
+
+    real = item("1h", kind, 98.0, 102.0, moment)
+    control = item("1h", kind + "_control", 93.0, 97.0, moment)
+    htf_real = item(
+        "1d",
+        kind,
+        93.0 if genuine_touches else 98.0,
+        97.0 if genuine_touches else 102.0,
+        moment - timedelta(days=1),
+    )
+    htf_control = item("1d", kind + "_control", 93.0, 97.0, moment - timedelta(days=1))
+
+    def zone(event):
+        return {
+            "symbol": event["symbol"],
+            "tf": event["tf"],
+            "zone_kind": kind,
+            "direction": event["direction"],
+            "available_at": event["available_at"],
+            "zone_lo": event["zone_lo"],
+            "zone_hi": event["zone_hi"],
+            "invalidation": event["invalidation"],
+        }
+
+    def detect(bars, *, market, tf):
+        if tf == "1h":
+            return study.events.TimeframeDetection([real, control], [])
+        if tf == "1d":
+            return study.events.TimeframeDetection(
+                [htf_real, htf_control], [zone(htf_real), zone(htf_control)]
+            )
+        return study.events.TimeframeDetection([], [])
+
+    monkeypatch.setattr(study.events, "detect_timeframe_events", detect)
+    result = study.analyze_hours(hours, "dev")
+    assert result["detector"].to_list() == [kind]
+    assert result["in_htf_zone"].to_list() == [genuine_touches]
+
+
+def test_validation_reader_includes_causal_prewindow_history(monkeypatch, tmp_path):
+    records = [
+        {"symbol": "BTCUSDT", "period": "2024-03"},
+        {"symbol": "BTCUSDT", "period": "2024-04"},
+    ]
+
+    def read(root, record):
+        start = (
+            datetime(2024, 3, 31, 23, tzinfo=UTC)
+            if record["period"] == "2024-03"
+            else datetime(2024, 4, 1, tzinfo=UTC)
+        )
+        return pl.DataFrame(
+            [
+                {
+                    "symbol": "BTCUSDT",
+                    "time": start + timedelta(minutes=i),
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.0,
+                    "volume": 1.0,
+                    "value": 100.0,
+                }
+                for i in range(60)
+            ]
+        )
+
+    monkeypatch.setattr(study, "read_shard", read)
+    frame = study._hours_for_symbol(tmp_path, records, "BTCUSDT", "validation")
+    assert frame["time"].to_list() == [
+        datetime(2024, 3, 31, 23, tzinfo=UTC),
+        datetime(2024, 4, 1, 0, tzinfo=UTC),
+    ]
+
+
+def test_causal_weekly_context_ignores_future_and_warmup_events(monkeypatch):
+    t = datetime(2026, 7, 10, tzinfo=UTC)
+    first = t - timedelta(weeks=55)
+    count = 55 * 7 * 24 + 49
+    hours = pl.DataFrame(
+        [
+            {
+                "symbol": "X",
+                "time": first + timedelta(hours=i),
+                "open": 100.0 + 0.01 * i,
+                "high": 100.2 + 0.01 * i,
+                "low": 99.8 + 0.01 * i,
+                "close": 100.0 + 0.01 * i,
+                "volume": 1.0,
+                "value": 100.0 + 0.01 * i,
+            }
+            for i in range(count)
+        ]
+    )
+
+    def make(at):
+        return {
+            "symbol": "X",
+            "market": "crypto",
+            "tf": "1h",
+            "evidence_type": "fvg",
+            "direction": "bull",
+            "decision_at": at,
+            "available_at": at,
+            "zone_lo": 90.0,
+            "zone_hi": 91.0,
+            "invalidation": 90.0,
+            "detector": "fvg",
+        }
+
+    def detect(bars, *, market, tf):
+        if tf != "1h":
+            return study.events.TimeframeDetection([], [])
+        return study.events.TimeframeDetection(
+            [make(t - timedelta(days=20)), make(t)], []
+        )
+
+    monkeypatch.setattr(study.events, "detect_timeframe_events", detect)
+    full = study.analyze_hours(hours, "test")
+    prefix = study.analyze_hours(hours.filter(pl.col("time") < t), "test")
+    columns = [
+        "decision_at",
+        "trend_structure_1d",
+        "trend_sma_1d",
+        "trend_structure_1w",
+        "trend_sma_1w",
+        "in_htf_zone",
+    ]
+    assert full.select(columns).to_dicts() == prefix.select(columns).to_dicts()
+    assert full["decision_at"].to_list() == [t]
+    assert full["trend_sma_1w"].to_list() == ["up"]
+
+
+def test_null_blocks_never_move_a_gap_return_into_a_contiguous_hour(
+    monkeypatch, tmp_path
+):
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    rows = []
+    for i in [*range(6), *range(8, 14)]:
+        price = 100 + i if i < 6 else 200 + i
+        rows.append(
+            {
+                "symbol": "X",
+                "time": start + timedelta(hours=i),
+                "open": float(price),
+                "high": price * 1.01,
+                "low": price * 0.99,
+                "close": float(price),
+                "volume": 1.0,
+                "value": float(price),
+            }
+        )
+    original = pl.DataFrame(rows)
+    seen = []
+    monkeypatch.setattr(study, "NULL_SEEDS", (0,))
+    monkeypatch.setattr(study, "_hours_for_symbol", lambda *args: original)
+
+    def capture(frame, window):
+        seen.append(frame)
+        return pl.DataFrame({"sample": [1]})
+
+    monkeypatch.setattr(study, "analyze_hours", capture)
+    study.run_symbol(tmp_path, [], "X", "dev", tmp_path / "cache")
+    synthetic = seen[1]
+    assert synthetic["time"].to_list() == original["time"].to_list()
+    moments, closes = synthetic["time"].to_list(), synthetic["close"].to_list()
+    for index in range(1, len(moments)):
+        if moments[index] - moments[index - 1] == timedelta(hours=1):
+            assert closes[index] / closes[index - 1] < 1.1

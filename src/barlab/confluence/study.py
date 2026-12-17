@@ -263,14 +263,19 @@ def _hours_for_symbol(
     root: Path, records: list[dict], symbol: str, window: str
 ) -> pl.DataFrame:
     start, end = WINDOWS[window]
+    history_start = start - timedelta(days=events.WARMUP_DAYS)
     selected = []
     for row in records:
         lo, hi = _bounds(row["period"])
-        if row["symbol"] != symbol or lo >= end or hi <= start:
+        if row["symbol"] != symbol or lo >= end or hi <= history_start:
             continue
-        if lo < start or hi > end:
+        if hi > end:
             raise ValueError("archive shard crosses a study window boundary")
-        selected.append(_aggregate(read_shard(root, row), "1h", 60))
+        selected.append(
+            _aggregate(read_shard(root, row), "1h", 60).filter(
+                (pl.col("time") >= history_start) & (pl.col("time") < end)
+            )
+        )
     if not selected:
         return pl.DataFrame(
             schema={
@@ -308,13 +313,40 @@ def classify(frame: pl.DataFrame) -> pl.DataFrame:
 
 def analyze_hours(hours: pl.DataFrame, window: str) -> pl.DataFrame:
     frames = timeframe_bars(hours)
-    found = events.build_events(frames, market="crypto", output_tfs=TF)
+    found = events.build_events(
+        frames, market="crypto", output_tfs=TF, include_controls=False
+    )
     start, end = WINDOWS[window]
     eligible = found.filter(
         (pl.col("available_at") >= start + GAP)
         & (pl.col("available_at") < end - PURGE - GAP)
     )
     return classify(label_outcomes(eligible, {tf: frames[tf] for tf in TF}))
+
+
+def _null_hours(hours: pl.DataFrame, seed: int) -> pl.DataFrame:
+    """Resample each contiguous symbol span without turning a gap into a return."""
+    if hours.is_empty():
+        return hours
+    parts = []
+    for (symbol,), group in hours.sort("symbol", "time").group_by(
+        "symbol", maintain_order=True
+    ):
+        times = group["time"].to_list()
+        starts = [0] + [
+            index
+            for index in range(1, len(times))
+            if times[index] - times[index - 1] != timedelta(hours=1)
+        ]
+        for segment, (left, right) in enumerate(zip(starts, [*starts[1:], len(times)])):
+            segment_seed = seed
+            if segment:
+                payload = f"{seed}:{symbol}:{times[left].isoformat()}".encode()
+                segment_seed = int.from_bytes(
+                    hashlib.sha256(payload).digest()[:8], "big"
+                )
+            parts.append(null.null_bars(group.slice(left, right - left), segment_seed))
+    return pl.concat(parts).sort("symbol", "time")
 
 
 def _cache_key(records: list[dict]) -> str:
@@ -354,7 +386,7 @@ def run_symbol(root: Path, records: list[dict], symbol: str, window: str, cache:
             _write_parquet(analyze_hours(hours, window), real_path)
         for seed, path in zip(NULL_SEEDS, null_paths, strict=True):
             if not path.exists():
-                synthetic = null.null_bars(hours, seed)
+                synthetic = _null_hours(hours, seed)
                 _write_parquet(analyze_hours(synthetic, window), path)
     return real_path, null_paths
 

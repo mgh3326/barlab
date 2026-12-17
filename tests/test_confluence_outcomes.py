@@ -150,3 +150,19 @@ def test_risk_exactly_at_minimum_is_not_skipped():
         event(invalidation=99.9), {"1h": bars([(100, 100.21, 99.95, 100.2)])}
     )
     assert result["outcome_status"][0] == "closed"
+
+
+@pytest.mark.parametrize(
+    "tf,available,offset", [("1h", START, 1), ("4h", START + timedelta(hours=1), 8)]
+)
+def test_missing_scheduled_entry_bar_is_not_delayed_to_a_later_bar(
+    tf, available, offset
+):
+    data = bars([(100, 120, 95, 110)]).with_columns(
+        pl.col("time") + timedelta(hours=offset)
+    )
+    selected = event(available_at=available).with_columns(pl.lit(tf).alias("tf"))
+    result = label_outcomes(selected, {tf: data}).row(0, named=True)
+    assert result["outcome_status"] == "missing_bar"
+    assert result["entry_at"] is None
+    assert result["net_r"] is None

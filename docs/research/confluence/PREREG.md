@@ -16,8 +16,9 @@ short selling.
 
 The primary triggers are order_block, fvg, fakeout, sweep, level_touch,
 channel_touch and neckline_retest. Completed `pattern:<kind>` events are
-reported separately as secondary results. Events and context use the existing
-point-in-time confluence definitions. A bullish event agrees with an `up`
+reported separately as secondary results. Translated control events and their
+zones are excluded from both the trigger population and zone context. Events
+and context use the existing point-in-time confluence definitions. A bullish event agrees with an `up`
 trend and a bearish event agrees with a `down` trend. Other known trend states
 are disagreement; missing trend or zone context is unknown and excluded from
 the affected comparison, with its count reported.
@@ -31,7 +32,8 @@ higher-timeframe zone definition.
 ## Entry, exit and cost
 
 Use the same outcome labeller for all events. Enter at the open of the first
-bar whose start is at or after `available_at`. Risk is the absolute difference
+scheduled bar whose start is at or after `available_at`; if that bar is missing,
+the outcome is unknown rather than delayed. Risk is the absolute difference
 between entry and invalidation. Count and exclude zero or invalid risk and
 risk below 0.1% of entry. The initial stop is the invalidation price. A stop
 is touched by the bar's low for a bullish event or high for a bearish event;
@@ -57,8 +59,11 @@ recorded by the registry owner before a test evaluation.
 At each boundary use an eight-UTC-day purge plus an eight-UTC-day gap, each at
 least 48 four-hour bars. For uniform treatment the first eight days and the
 last sixteen days of each window do not supply eligible events; an outcome
-must remain within its window. Trend and zone calculations use only bars from
-the current window; no earlier-window bars warm the next one. A missing
+must remain within its window. For every window, up to 400 days of prior raw
+bars provide causal context warmup. A context value at time t uses only bars
+closed at or before t, including prior-window history; it never uses a later
+bar. Warmup bars produce no counted event or outcome. No parameter or transform
+is fitted on TEST data. This policy was fixed before TEST was opened. A missing
 minute prevents its aggregate hour from being used; a missing hour prevents
 its containing 4h, 1d or 1w bar from being used.
 
@@ -70,7 +75,8 @@ resamples, and T1/T2 hit rates. The primary comparison is B3 mean net R minus
 B0 mean net R, using the same resampled weeks for both buckets. The bootstrap
 interval is undefined if any resample has no observations for a required
 bucket. The bootstrap seed is 9258. A synthetic baseline uses the existing five-bar moving-block
-price bootstrap on each symbol's 1h bars, rebuilding higher timeframes and
+price bootstrap separately on each contiguous span of each symbol's 1h bars,
+preserving gaps instead of sampling a cross-gap return. It rebuilds higher timeframes and
 rerunning the same event and outcome definitions for seeds 925800–925819.
 Report its B3 mean distribution and the existing expected-maximum-|t| luck
 line over the eight primary bucket × timeframe cells.

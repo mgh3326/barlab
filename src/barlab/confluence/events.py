@@ -609,13 +609,15 @@ def build_events(
     output_tfs: tuple[str, ...] = ("1h", "4h"),
     start: datetime | None = None,
     end: datetime | None = None,
+    include_controls: bool = True,
 ) -> pl.DataFrame:
     """Build the long evidence table and higher-timeframe context.
 
     ``bars_by_tf`` contains resampled closed bars. 1d and 1w bars are required
     even when only 1h/4h rows are requested, because their closed-bar context is
     joined onto those events. The optional date bounds include closes in
-    the interval `(start, end]`.
+    the interval `(start, end]`. With controls excluded, translated control
+    events and their higher-timeframe zones are omitted together.
     """
     unknown = set(output_tfs) - set(SUPPORTED_TIMEFRAMES)
     if unknown:
@@ -631,11 +633,41 @@ def build_events(
         for row in detections[tf].events
         if (start is None or row["decision_at"] > start)
         and (end is None or row["decision_at"] <= end)
+        and (
+            include_controls
+            or row["detector"] not in {"order_block_control", "fvg_control"}
+        )
     ]
     if not rows:
         return _empty_events_frame()
     base = _events_frame(rows)
     zones = [zone for tf in CONTEXT_TIMEFRAMES for zone in detections[tf].zones]
+    if not include_controls:
+
+        def identity(item: Mapping[str, object], kind: object) -> tuple[object, ...]:
+            return (
+                item["symbol"],
+                item["tf"],
+                kind,
+                item["direction"],
+                item["available_at"],
+                item["zone_lo"],
+                item["zone_hi"],
+                item["invalidation"],
+            )
+
+        genuine = {
+            identity(row, row["evidence_type"])
+            for tf in CONTEXT_TIMEFRAMES
+            for row in detections[tf].events
+            if row["detector"] in {"order_block", "fvg"}
+        }
+        zones = [
+            zone
+            for zone in zones
+            if zone["zone_kind"] not in {"order_block", "fvg"}
+            or identity(zone, zone["zone_kind"]) in genuine
+        ]
     return add_higher_timeframe_context(base, bars_by_tf=bars_by_tf, zones=zones)
 
 

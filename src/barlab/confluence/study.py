@@ -333,6 +333,8 @@ def _null_hours(hours: pl.DataFrame, seed: int) -> pl.DataFrame:
         "symbol", maintain_order=True
     ):
         times = group["time"].to_list()
+        original_closes = group["close"].to_list()
+        previous_synthetic_close = None
         starts = [0] + [
             index
             for index in range(1, len(times))
@@ -345,7 +347,18 @@ def _null_hours(hours: pl.DataFrame, seed: int) -> pl.DataFrame:
                 segment_seed = int.from_bytes(
                     hashlib.sha256(payload).digest()[:8], "big"
                 )
-            parts.append(null.null_bars(group.slice(left, right - left), segment_seed))
+            synthetic = null.null_bars(group.slice(left, right - left), segment_seed)
+            if segment:
+                gap_ratio = original_closes[left] / original_closes[left - 1]
+                scale = previous_synthetic_close * gap_ratio / synthetic["close"][0]
+                synthetic = synthetic.with_columns(
+                    *(
+                        pl.col(name) * scale
+                        for name in ("open", "high", "low", "close", "value")
+                    )
+                )
+            previous_synthetic_close = synthetic["close"][-1]
+            parts.append(synthetic)
     return pl.concat(parts).sort("symbol", "time")
 
 

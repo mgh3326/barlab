@@ -76,7 +76,8 @@ B0 mean net R, using the same resampled weeks for both buckets. The bootstrap
 interval is undefined if any resample has no observations for a required
 bucket. The bootstrap seed is 9258. A synthetic baseline uses the existing five-bar moving-block
 price bootstrap separately on each contiguous span of each symbol's 1h bars,
-preserving gaps instead of sampling a cross-gap return. It rebuilds higher timeframes and
+preserving the original across-gap price ratio and never sampling a cross-gap
+return into a contiguous hour. It rebuilds higher timeframes and
 rerunning the same event and outcome definitions for seeds 925800–925819.
 Report its B3 mean distribution and the existing expected-maximum-|t| luck
 line over the eight primary bucket × timeframe cells.

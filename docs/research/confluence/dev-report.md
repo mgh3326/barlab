@@ -369,4 +369,3 @@ Synthetic null baseline (mean net R across available seeds):
 
 1h: 2412 events have unknown trend_sma_1w or zone context.
 4h: 388 events have unknown trend_sma_1w or zone context.
-

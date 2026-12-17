@@ -141,7 +141,7 @@
       "seal_rule": "Require matching sealed manifest hash, registry look, and UTC date on or after 2027-01-02."
     }
   },
-  "status": "draft",
+  "status": "sealed",
   "stopping_rules": [
     "Never read TEST bars before the sealed manifest, matching hash and 2027-01-02 UTC.",
     "A test look requires registry recording by the registry owner.",

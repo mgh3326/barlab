@@ -36,7 +36,7 @@
       "name": "trigger event, direction and invalidation"
     },
     {
-      "available_at": "at the latest closed higher-timeframe bar before the event",
+      "available_at": "at the latest higher-timeframe bar close at or before the event decision",
       "name": "trend_structure_1d, trend_sma_1d, trend_structure_1w, trend_sma_1w"
     },
     {
@@ -71,12 +71,14 @@
     "alpha": "0.05",
     "delta_min": "0.10",
     "family": [
-      "B0",
-      "B1",
-      "B2",
-      "B3",
-      "1h",
-      "4h"
+      "B0/1h",
+      "B1/1h",
+      "B2/1h",
+      "B3/1h",
+      "B0/4h",
+      "B1/4h",
+      "B2/4h",
+      "B3/4h"
     ],
     "primary": "B3 mean net R and B3 minus B0 by timeframe, trend_structure_1d",
     "secondary": [

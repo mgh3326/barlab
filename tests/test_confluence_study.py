@@ -398,17 +398,21 @@ def test_causal_weekly_context_ignores_future_and_warmup_events(monkeypatch):
     t = datetime(2026, 7, 10, tzinfo=UTC)
     first = t - timedelta(weeks=55)
     count = 55 * 7 * 24 + 49
+
+    def price(index):
+        return 100.0 + 0.01 * index if first + timedelta(hours=index) < t else 40.0
+
     hours = pl.DataFrame(
         [
             {
                 "symbol": "X",
                 "time": first + timedelta(hours=i),
-                "open": 100.0 + 0.01 * i,
-                "high": 100.2 + 0.01 * i,
-                "low": 99.8 + 0.01 * i,
-                "close": 100.0 + 0.01 * i,
+                "open": price(i),
+                "high": price(i) + 0.2,
+                "low": price(i) - 0.2,
+                "close": price(i),
                 "volume": 1.0,
-                "value": 100.0 + 0.01 * i,
+                "value": price(i),
             }
             for i in range(count)
         ]
@@ -430,6 +434,18 @@ def test_causal_weekly_context_ignores_future_and_warmup_events(monkeypatch):
         }
 
     def detect(bars, *, market, tf):
+        if tf == "1d":
+            zone = {
+                "symbol": "X",
+                "tf": "1d",
+                "zone_kind": "level",
+                "direction": "bull",
+                "available_at": t - timedelta(days=30),
+                "zone_lo": 180.0,
+                "zone_hi": 200.0,
+                "invalidation": 50.0,
+            }
+            return study.events.TimeframeDetection([], [zone])
         if tf != "1h":
             return study.events.TimeframeDetection([], [])
         return study.events.TimeframeDetection(
@@ -450,6 +466,7 @@ def test_causal_weekly_context_ignores_future_and_warmup_events(monkeypatch):
     assert full.select(columns).to_dicts() == prefix.select(columns).to_dicts()
     assert full["decision_at"].to_list() == [t]
     assert full["trend_sma_1w"].to_list() == ["up"]
+    assert full["in_htf_zone"].to_list() == [True]
 
 
 def test_null_blocks_never_move_a_gap_return_into_a_contiguous_hour(
@@ -488,3 +505,36 @@ def test_null_blocks_never_move_a_gap_return_into_a_contiguous_hour(
     for index in range(1, len(moments)):
         if moments[index] - moments[index - 1] == timedelta(hours=1):
             assert closes[index] / closes[index - 1] < 1.1
+
+
+def test_null_gaps_preserve_the_observed_cross_gap_price_ratio():
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    first = [100, 101, 102, 105, 108, 106, 104, 103, 102, 101, 100, 100]
+    second = [100, 101, 102, 101, 100, 99, 100, 101, 102, 103, 102, 101]
+    rows = []
+    for i, price in enumerate(first + second):
+        offset = i if i < len(first) else i + 2
+        rows.append(
+            {
+                "symbol": "X",
+                "time": start + timedelta(hours=offset),
+                "open": float(price),
+                "high": price * 1.01,
+                "low": price * 0.99,
+                "close": float(price),
+                "volume": 2.0,
+                "value": price * 2.0,
+            }
+        )
+    original = pl.DataFrame(rows)
+    synthetic = study._null_hours(original, 0)
+    boundary = len(first)
+    observed_ratio = original["close"][boundary] / original["close"][boundary - 1]
+    synthetic_ratio = synthetic["close"][boundary] / synthetic["close"][boundary - 1]
+    assert synthetic_ratio == pytest.approx(observed_ratio)
+    scale = synthetic["close"][boundary] / original["close"][boundary]
+    for column in ("open", "high", "low", "close", "value"):
+        assert synthetic[column][boundary] == pytest.approx(
+            original[column][boundary] * scale
+        )
+    assert synthetic["volume"][boundary] == original["volume"][boundary]

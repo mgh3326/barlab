@@ -93,3 +93,46 @@ VALIDATION describe estimates only, never a verdict.
 The tuning budget is at most 12 configurations. The single fixed
 configuration above is the only configuration to be run; no search or
 post-outcome rule changes are planned. No models or preprocessing are fitted.
+
+## DEV-only evidence combinations (hk 9338)
+
+Use the same Binance USDT spot archive, DEV dates, warmup, eligibility gap and
+purge, 1h and 4h timeframes, outcome labeller and 25 bps round-trip cost.
+The combination runner reads only DEV and its causal warmup bars. This
+appendix has no effect on the original sealed study's rules.
+
+Each eligible primary evidence event is one candidate, even if its outcome
+cannot be scored. For each candidate, use the set of distinct primary evidence
+types including its own. A peer must have the same market, symbol, timeframe,
+direction and confirming bar (`decision_at`, zero bars before or after).
+It must be available at or before the candidate's `available_at`, and its closed
+price interval must overlap the candidate's closed interval directly, including
+a shared boundary. Missing intervals provide no links. Controls and secondary
+patterns supply neither candidates nor evidence. Multiple events on the same
+bar can each be candidates and can share an entry. Keep each candidate's own
+invalidation and exit. This is an event-level comparison with no portfolio
+position limits or trade deduplication.
+
+Compare exact sets. Report all seven singletons, OB+sweep, OB+channel,
+OB+sweep+channel and FVG+sweep, and any other exact sets observed in real DEV.
+OB means `order_block` and channel means `channel_touch`. A singleton has no
+other matched type. A combination cell pools candidates anchored by any of
+its member types, so its mix of entry events can differ from that of a
+singleton. Report separately by timeframe and by `trend_structure_1d` at
+the confirming close. Both `up` and `down` are trend, `range` is range,
+and missing or unrecognized values are unknown. Keep unknown rows visible.
+
+Count candidates, entered trades and closed trades. A trade entered if the
+scheduled entry was present and passed the labeller's risk checks, even if
+later data are incomplete. Among closed trades, classify strictly positive,
+negative and exactly zero net R as wins, losses and breakevens. Report average
+net R and a 95% percentile interval for cells with at least 30 closed trades.
+Resample occupied UTC decision weeks within each cell as whole clusters,
+with 10,000 draws and seed 9258. An interval requires at least two weeks.
+Report insufficient data explicitly.
+
+For the same cells, run the existing five-hour-block synthetic baseline with
+all seeds 925800–925819 and the identical candidate, regime and exit rules.
+Report the equal-weight mean and 5th/95th percentiles of seed-level net R
+means, with the count of seeds meeting the same 30-closed-trade threshold.
+The DEV study is descriptive and does not select a setup or issue a verdict.

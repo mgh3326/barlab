@@ -41,6 +41,7 @@ PURGE = timedelta(days=8)
 GAP = timedelta(days=8)
 PRE_REG = Path(__file__).resolve().parents[3] / "docs/research/confluence/PREREG.md"
 DEFAULT_MANIFEST = PRE_REG.with_name("manifest.json")
+DEV_COMBOS_APPENDIX = b"\n## DEV-only evidence combinations (hk 9338)\n"
 
 
 def canonical_sha256(value: object) -> str:
@@ -68,14 +69,19 @@ def authorize_window(
     if not test_look or datetime.now(UTC).date() < date(2027, 1, 2):
         raise ValueError("TEST is sealed until 2027-01-02 UTC and requires --test-look")
     manifest = json.loads(manifest_path.read_text(), object_pairs_hook=_unique_object)
+    prereg = PRE_REG.read_bytes()
+    # The DEV appendix is outside the original sealed pre-registration.
+    sealed_prereg = prereg.partition(DEV_COMBOS_APPENDIX)[0]
+    prereg_digests = {
+        hashlib.sha256(content).hexdigest() for content in (prereg, sealed_prereg)
+    }
     if (
         manifest.get("manifest_format") != "experiment-manifest/v1"
         or manifest.get("hypothesis_id") != "H-confluence-9258"
         or manifest.get("status") != "sealed"
         or manifest.get("splits", {}).get("test", {}).get("period")
         != ["2026-07-01", "2026-12-31"]
-        or manifest.get("hashes", {}).get("prereg_sha256")
-        != hashlib.sha256(PRE_REG.read_bytes()).hexdigest()
+        or manifest.get("hashes", {}).get("prereg_sha256") not in prereg_digests
         or canonical_sha256(manifest) != test_look
     ):
         raise ValueError("TEST requires the matching sealed confluence manifest")

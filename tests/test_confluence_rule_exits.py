@@ -158,3 +158,23 @@ def test_comparison_counts_skips_and_denominates_fills_by_posted_ladders():
     assert "| trend | #33 | 5 | 4 | 3 |" in rows
     assert "| trend | Rule | 2 | 1 | 1 | 0/1/0 | not enough data |" in rows
     assert "| 1 | 1/1 (100.0%) | 1/1 (100.0%) | 1/1 (100.0%) |" in rows
+
+
+def test_runner_uses_only_dev_bars_for_actual_and_null(tmp_path, monkeypatch):
+    from barlab.confluence import study
+    from tests.test_confluence_study import archive_fixture
+
+    source = tmp_path / "source"
+    dev = archive_fixture(source)
+    later = [
+        dict(dev, period=month, path=dev["path"].replace("2020-12", month))
+        for month in ("2024-04", "2026-07")
+    ]
+    monkeypatch.setattr(study, "archive_index", lambda _: [dev, *later])
+    monkeypatch.setattr(study, "NULL_SEEDS", (925800,))
+    out = tmp_path / "out"
+    rule_exits.run(source, out)
+    report = (out / "rule-exits-dev-summary.md").read_text()
+    assert "| 1h | order_block | trend | #33 |" in report
+    assert "| 1h | order_block | trend | Rule |" in report
+    assert len(list(out.glob("_cache/*/*/*.parquet"))) == 2

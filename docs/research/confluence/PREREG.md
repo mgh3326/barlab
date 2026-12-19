@@ -249,3 +249,90 @@ net R. Report insufficient data explicitly as "not enough data". This is a
 descriptive DEV comparison with no setup selection and no verdict. The only
 configuration is fixed here before results; there is no tuning budget or
 post-outcome rule change.
+
+## DEV-only RSI overbought and oversold touches (hk 9354)
+
+Reuse the hk 9338 archive, DEV dates, eight-day eligibility gap and purge,
+400-day causal warmup, 1h and 4h timeframes, `trend_structure_1d` regime
+classes (`up` and `down` are trend, `range` is range, missing is unknown),
+shared outcome labeller and 25 bps round-trip cost. Only DEV and its causal
+warmup bars are read. This study uses the same completed-bar timestamps:
+`decision_at` is the UTC close of the confirming bar and `available_at` equals
+`decision_at`.
+
+Compute RSI(14) for each symbol and timeframe from completed bar closes with
+the Wilder recurrence. For bar `i > 0`, `delta_i = close_i - close_{i-1}`,
+`gain_i = max(delta_i, 0)` and `loss_i = max(-delta_i, 0)`. The first value is
+available when 14 deltas exist (`i = 14`): average gain and average loss are
+the means of those first 14 gains and losses. Thereafter
+`average = (13 * average + current) / 14`. RSI is
+`100 - 100 / (1 + average_gain / average_loss)`; when average loss is zero it
+is 100 if average gain is positive and 50 if both averages are zero. RSI is
+undefined before that first value.
+
+An overbought touch is the first completed bar whose RSI is at least 70 while
+the preceding completed bar has a computed RSI strictly below 70. An oversold
+touch is symmetric: RSI at most 30 while the preceding computed RSI is
+strictly above 30. A missing or undefined previous RSI does not qualify. For
+each touch two action candidates are recorded: at RSI 70, `follow` is long and
+`fade` is short; at RSI 30, `follow` is short and `fade` is long. Direction
+`bull` uses the signal bar low as invalidation and `bear` uses the signal bar
+high. Entry, stop precedence, targets, deadline, risk exclusions and cost are
+the shared hk 9338 labeller. Report each threshold × action bucket by timeframe
+and regime, keeping unknown rows visible.
+
+## DEV-only volume spike at a support-zone touch (hk 9354)
+
+Reuse the same archive, windows, timeframes, warmup, regime classes, shared
+labeller and 25 bps cost. Support zones are the active horizontal support
+levels from the existing causal `detect_level_events` definition (clustered
+confirmed strict pivots), available when `zone.available_at <= decision_at` of
+the completed touch bar. A touch bar intersects a zone when `low <= zone_hi`
+and `high >= zone_lo`.
+
+Volume baseline is the mean volume of the 20 completed bars immediately before
+the touch bar, excluding the touch bar; the bar and baseline must exist and the
+baseline must be positive. `volume_ratio = touch_volume / baseline`, and a
+spike is `volume_ratio >= 2`. A close is back above the zone when
+`close > zone_hi`, below the zone when `close < zone_lo`; a close inside the
+zone is excluded. One candidate is recorded per (touch bar, active support
+zone). Buckets are:
+
+- `spike_reclaim`: spike and close above the zone, direction `bull`;
+- `spike_below`: spike and close below the zone, direction `bear`;
+- `no_spike_reclaim`: no spike and close above the zone, direction `bull`;
+- `no_spike_below`: no spike and close below the zone, direction `bear`.
+
+Round-1 review corrected the initial bucket list, which omitted the no-spike
+close-below control; the DEV run was regenerated with these four buckets.
+Signal bar low is invalidation for `bull`, signal bar high for `bear`. Report
+buckets by timeframe and regime, keeping unknown rows visible.
+
+## DEV-only SMA reclaim and confirmed higher low (hk 9354)
+
+Reuse the same archive, windows, timeframes, warmup, regime classes, shared
+labeller and 25 bps cost. For each timeframe compute the simple moving averages
+of the last 20 and last 50 completed closes (`sma20` and `sma50`). A reclaim for
+period `p` occurs on completed bar `i` when `close_i > sma_p(i)` and
+`close_{i-1} < sma_p(i-1)`; both moving-average values must exist. A bar that
+reclaims both periods supplies one candidate per period.
+
+A confirmed higher low at bar `i` means that among strict pivots (order 2) on
+that symbol and timeframe whose `confirmed_index <= i`, there are at least two
+confirmed pivot lows and the latest confirmed low price is strictly greater
+than the preceding confirmed low price. Each reclaim is assigned to the
+`higher_low` bucket when that condition holds and to `alone` otherwise,
+including when fewer than two pivot lows are known. The buckets are
+`sma20_alone`, `sma20_higher_low`, `sma50_alone` and `sma50_higher_low`.
+Direction is `bull` with the signal bar low as invalidation. Report buckets by
+timeframe and regime, keeping unknown rows visible.
+
+For all three appendices count candidates, entered trades and closed trades.
+Wins, losses and breakevens use the sign of net R after cost. Report mean net R
+and a 95% percentile interval for cells with at least 30 closed trades, using
+10,000 UTC decision-week cluster resamples with seed 9258 and at least two
+occupied weeks. On the same cells run the existing five-hour-block synthetic
+baseline for seeds 925800–925819 with identical event, regime and exit rules,
+and report the count of qualifying seeds, equal-weight mean and 5th/95th
+percentiles of seed means. Report insufficient data explicitly. The DEV study
+is descriptive and issues no verdict and selects no setup.

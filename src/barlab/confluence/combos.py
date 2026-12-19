@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +24,8 @@ REQUIRED = sorted(EVIDENCE_TYPES) + [
     "fvg+sweep",
 ]
 BAR_KEYS = ("market", "symbol", "tf", "direction", "decision_at")
+EVIDENCE_COLUMNS = ("evidence_type", "available_at", "zone_lo", "zone_hi")
+SUMMARY_COLUMNS = ("tf", "decision_at", "entry_at", "outcome_status", "net_r")
 
 
 def regime_label() -> pl.Expr:
@@ -43,12 +45,14 @@ def group_candidates(frame: pl.DataFrame) -> pl.DataFrame:
     candidates = frame.filter(
         pl.col("evidence_type").is_in(sorted(EVIDENCE_TYPES))
         & ~pl.col("detector").str.ends_with("_control").fill_null(False)
-    ).with_row_index("_candidate")
+    )
+    by_bar = defaultdict(list)
+    for index, row in enumerate(
+        candidates.select(*BAR_KEYS, *EVIDENCE_COLUMNS).iter_rows()
+    ):
+        by_bar[row[: len(BAR_KEYS)]].append((index, *row[len(BAR_KEYS) :]))
     combinations = [""] * candidates.height
-    for _, group in candidates.group_by(*BAR_KEYS):
-        peers = group.select(
-            "_candidate", "evidence_type", "available_at", "zone_lo", "zone_hi"
-        ).rows()
+    for peers in by_bar.values():
         for index, kind, at, lo, hi in peers:
             evidence = {kind}
             if at is not None and lo is not None and hi is not None:
@@ -64,7 +68,7 @@ def group_candidates(frame: pl.DataFrame) -> pl.DataFrame:
             combinations[index] = "+".join(sorted(evidence))
     return candidates.with_columns(
         pl.Series("combination", combinations, dtype=pl.String), regime_label()
-    ).drop("_candidate")
+    )
 
 
 def _interval(closed: pl.DataFrame) -> str:
@@ -157,12 +161,15 @@ def run(root: Path, out: Path) -> None:
         raise ValueError("archive has no DEV shards")
     cache = out / "_cache" / "dev" / study._cache_key(records)
     real, synthetic = [], [[] for _ in study.NULL_SEEDS]
+    summary_columns = (*SUMMARY_COLUMNS, "combination", "regime")
     for symbol in symbols:
         print(f"DEV combinations: {symbol}", flush=True)
         path, null_paths = study.run_symbol(root, records, symbol, "dev", cache)
-        real.append(group_candidates(pl.read_parquet(path)))
+        real.append(group_candidates(pl.read_parquet(path)).select(summary_columns))
         for parts, null_path in zip(synthetic, null_paths, strict=True):
-            parts.append(group_candidates(pl.read_parquet(null_path)))
+            parts.append(
+                group_candidates(pl.read_parquet(null_path)).select(summary_columns)
+            )
 
     (out / "combos-dev-summary.md").write_text(
         statistics(pl.concat(real), [pl.concat(parts) for parts in synthetic])

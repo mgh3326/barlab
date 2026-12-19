@@ -178,3 +178,74 @@ of posted split orders in each cell. Sweep entries are excluded from the
 split-order denominator. Pair each result with the published hk 9338 cell,
 which used a different entry, exit and anchor mix. The comparison is
 descriptive and makes no setup selection or verdict.
+
+## DEV-only RSI divergence on confirmed swings (hk 9353)
+
+Use the same Binance USDT spot archive, DEV dates (2020-12-01 through
+2024-03-31), up to 400 days of prior causal warmup bars, eligibility gap and
+purge, 1h and 4h timeframes, shared outcome labeller, risk checks, 48-bar
+horizon and 25 bps round-trip cost as the original study. Only DEV bars and
+their causal warmup are read; sealed windows are untouched.
+
+The swing definition is the existing strict pivot with two bars on each side.
+Consecutive confirmed swings of the same kind are adjacent pivots of that kind
+(highs among highs, lows among lows) in the same symbol and timeframe. A pivot
+is confirmed at the close of its second right-side bar. RSI14 is Wilder's
+smoothed RSI on the timeframe closes: average gain and loss over the first 14
+changes seed the series, then each average is updated as
+`(previous * 13 + current) / 14`. It is read at the close of the swing bar
+(not the confirmation bar). A swing before 14 changes has no RSI14. If the
+average loss is zero, RSI14 is 100 when the average gain is positive and 50
+when both averages are zero.
+
+A bearish divergence is a swing high whose price is above the previous swing
+high while its RSI14 is below the previous swing high's RSI14. A bullish
+divergence is a swing low whose price is below the previous swing low while
+its RSI14 is above the previous swing low's RSI14. Both swings must have an
+RSI14. Each divergence event is one candidate, dated and available at the
+close of swing 2's confirmation bar. Direction fades the prior move: bearish
+divergences trade short (`bear`) and bullish divergences trade long (`bull`).
+The event's invalidation is swing 2's extreme (its high for a bearish
+divergence, its low for a bullish divergence); the shared outcome labeller
+uses it as the initial stop and applies the existing entry, T1/T2, stop
+priority, deadline, risk and cost rules.
+
+The level condition holds when swing 2's price lies inside a level zone of the
+matching side that is active at swing 2's confirmation close: resistance for a
+swing high, support for a swing low. Level zones are the existing causal
+`_cluster_levels` zones with the same 0.3 ATR Wilder14 tolerance, created
+from confirmed pivots; a zone is active when its `available_at` is at or
+before the event's decision time. The rejection wick condition is read from
+swing 2's bar (its pivot bar, not the confirmation bar): the wick on the swing
+side is at least half of the bar's high-low range, with a positive range. For
+a swing high that is `high - max(open, close)`; for a swing low that is
+`min(open, close) - low`.
+
+Four groups are compared. `level_touch` alone is the existing `level_touch`
+evidence events with their existing direction, zone and invalidation. The
+other three come from divergence events: `level+divergence` has the level
+condition; `level+divergence+wick` has both the level and wick conditions;
+`divergence` is every divergence event, regardless of those conditions. The
+groups overlap: one divergence candidate may appear in several groups. There
+is no deduplication, portfolio limit or trade-count filter. Missing outcomes
+stay in candidate counts and are never treated as zero-return trades.
+
+Regime is read from the existing `trend_structure_1d` at the confirming close:
+`up` and `down` are `trend`, `range` is `range`, and missing or unrecognized
+values are `unknown`. Unknown rows remain visible. Report separately by group,
+timeframe and regime: candidates, entered trades, closed trades, wins/losses/
+breakevens by the sign of closed net R, mean net R, a 95% percentile interval
+and the synthetic null. Entered means the scheduled entry existed and passed
+the labeller's risk checks, even when later data are incomplete.
+
+Cells need at least 30 closed trades for a mean and interval. The interval
+resamples occupied UTC decision weeks within each cell as whole clusters,
+10,000 draws, seed 9258, and needs at least two weeks. The null uses the
+existing five-hour-block price bootstrap for seeds 925800 through 925819, with
+the identical candidate, group, regime and exit rules. A seed qualifies for a
+cell with at least 30 closed trades; report the count of qualifying seeds,
+their equal-weight mean and the 5th and 95th percentiles of seed-level mean
+net R. Report insufficient data explicitly as "not enough data". This is a
+descriptive DEV comparison with no setup selection and no verdict. The only
+configuration is fixed here before results; there is no tuning budget or
+post-outcome rule change.

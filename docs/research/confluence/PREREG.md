@@ -179,89 +179,73 @@ split-order denominator. Pair each result with the published hk 9338 cell,
 which used a different entry, exit and anchor mix. The comparison is
 descriptive and makes no setup selection or verdict.
 
-## DEV-only RSI overbought and oversold touches (hk 9354)
+## DEV-only RSI divergence on confirmed swings (hk 9353)
 
-Reuse the hk 9338 archive, DEV dates, eight-day eligibility gap and purge,
-400-day causal warmup, 1h and 4h timeframes, `trend_structure_1d` regime
-classes (`up` and `down` are trend, `range` is range, missing is unknown),
-shared outcome labeller and 25 bps round-trip cost. Only DEV and its causal
-warmup bars are read. This study uses the same completed-bar timestamps:
-`decision_at` is the UTC close of the confirming bar and `available_at` equals
-`decision_at`.
+Use the same Binance USDT spot archive, DEV dates (2020-12-01 through
+2024-03-31), up to 400 days of prior causal warmup bars, eligibility gap and
+purge, 1h and 4h timeframes, shared outcome labeller, risk checks, 48-bar
+horizon and 25 bps round-trip cost as the original study. Only DEV bars and
+their causal warmup are read; sealed windows are untouched.
 
-Compute RSI(14) for each symbol and timeframe from completed bar closes with
-the Wilder recurrence. For bar `i > 0`, `delta_i = close_i - close_{i-1}`,
-`gain_i = max(delta_i, 0)` and `loss_i = max(-delta_i, 0)`. The first value is
-available when 14 deltas exist (`i = 14`): average gain and average loss are
-the means of those first 14 gains and losses. Thereafter
-`average = (13 * average + current) / 14`. RSI is
-`100 - 100 / (1 + average_gain / average_loss)`; when average loss is zero it
-is 100 if average gain is positive and 50 if both averages are zero. RSI is
-undefined before that first value.
+The swing definition is the existing strict pivot with two bars on each side.
+Consecutive confirmed swings of the same kind are adjacent pivots of that kind
+(highs among highs, lows among lows) in the same symbol and timeframe. A pivot
+is confirmed at the close of its second right-side bar. RSI14 is Wilder's
+smoothed RSI on the timeframe closes: average gain and loss over the first 14
+changes seed the series, then each average is updated as
+`(previous * 13 + current) / 14`. It is read at the close of the swing bar
+(not the confirmation bar). A swing before 14 changes has no RSI14. If the
+average loss is zero, RSI14 is 100 when the average gain is positive and 50
+when both averages are zero.
 
-An overbought touch is the first completed bar whose RSI is at least 70 while
-the preceding completed bar has a computed RSI strictly below 70. An oversold
-touch is symmetric: RSI at most 30 while the preceding computed RSI is
-strictly above 30. A missing or undefined previous RSI does not qualify. For
-each touch two action candidates are recorded: at RSI 70, `follow` is long and
-`fade` is short; at RSI 30, `follow` is short and `fade` is long. Direction
-`bull` uses the signal bar low as invalidation and `bear` uses the signal bar
-high. Entry, stop precedence, targets, deadline, risk exclusions and cost are
-the shared hk 9338 labeller. Report each threshold × action bucket by timeframe
-and regime, keeping unknown rows visible.
+A bearish divergence is a swing high whose price is above the previous swing
+high while its RSI14 is below the previous swing high's RSI14. A bullish
+divergence is a swing low whose price is below the previous swing low while
+its RSI14 is above the previous swing low's RSI14. Both swings must have an
+RSI14. Each divergence event is one candidate, dated and available at the
+close of swing 2's confirmation bar. Direction fades the prior move: bearish
+divergences trade short (`bear`) and bullish divergences trade long (`bull`).
+The event's invalidation is swing 2's extreme (its high for a bearish
+divergence, its low for a bullish divergence); the shared outcome labeller
+uses it as the initial stop and applies the existing entry, T1/T2, stop
+priority, deadline, risk and cost rules.
 
-## DEV-only volume spike at a support-zone touch (hk 9354)
+The level condition holds when swing 2's price lies inside a level zone of the
+matching side that is active at swing 2's confirmation close: resistance for a
+swing high, support for a swing low. Level zones are the existing causal
+`_cluster_levels` zones with the same 0.3 ATR Wilder14 tolerance, created
+from confirmed pivots; a zone is active when its `available_at` is at or
+before the event's decision time. The rejection wick condition is read from
+swing 2's bar (its pivot bar, not the confirmation bar): the wick on the swing
+side is at least half of the bar's high-low range, with a positive range. For
+a swing high that is `high - max(open, close)`; for a swing low that is
+`min(open, close) - low`.
 
-Reuse the same archive, windows, timeframes, warmup, regime classes, shared
-labeller and 25 bps cost. Support zones are the active horizontal support
-levels from the existing causal `detect_level_events` definition (clustered
-confirmed strict pivots), available when `zone.available_at <= decision_at` of
-the completed touch bar. A touch bar intersects a zone when `low <= zone_hi`
-and `high >= zone_lo`.
+Four groups are compared. `level_touch` alone is the existing `level_touch`
+evidence events with their existing direction, zone and invalidation. The
+other three come from divergence events: `level+divergence` has the level
+condition; `level+divergence+wick` has both the level and wick conditions;
+`divergence` is every divergence event, regardless of those conditions. The
+groups overlap: one divergence candidate may appear in several groups. There
+is no deduplication, portfolio limit or trade-count filter. Missing outcomes
+stay in candidate counts and are never treated as zero-return trades.
 
-Volume baseline is the mean volume of the 20 completed bars immediately before
-the touch bar, excluding the touch bar; the bar and baseline must exist and the
-baseline must be positive. `volume_ratio = touch_volume / baseline`, and a
-spike is `volume_ratio >= 2`. A close is back above the zone when
-`close > zone_hi`, below the zone when `close < zone_lo`; a close inside the
-zone is excluded. One candidate is recorded per (touch bar, active support
-zone). Buckets are:
+Regime is read from the existing `trend_structure_1d` at the confirming close:
+`up` and `down` are `trend`, `range` is `range`, and missing or unrecognized
+values are `unknown`. Unknown rows remain visible. Report separately by group,
+timeframe and regime: candidates, entered trades, closed trades, wins/losses/
+breakevens by the sign of closed net R, mean net R, a 95% percentile interval
+and the synthetic null. Entered means the scheduled entry existed and passed
+the labeller's risk checks, even when later data are incomplete.
 
-- `spike_reclaim`: spike and close above the zone, direction `bull`;
-- `spike_below`: spike and close below the zone, direction `bear`;
-- `no_spike_reclaim`: no spike and close above the zone, direction `bull`;
-- `no_spike_below`: no spike and close below the zone, direction `bear`.
-
-Round-1 review corrected the initial bucket list, which omitted the no-spike
-close-below control; the DEV run was regenerated with these four buckets.
-Signal bar low is invalidation for `bull`, signal bar high for `bear`. Report
-buckets by timeframe and regime, keeping unknown rows visible.
-
-## DEV-only SMA reclaim and confirmed higher low (hk 9354)
-
-Reuse the same archive, windows, timeframes, warmup, regime classes, shared
-labeller and 25 bps cost. For each timeframe compute the simple moving averages
-of the last 20 and last 50 completed closes (`sma20` and `sma50`). A reclaim for
-period `p` occurs on completed bar `i` when `close_i > sma_p(i)` and
-`close_{i-1} < sma_p(i-1)`; both moving-average values must exist. A bar that
-reclaims both periods supplies one candidate per period.
-
-A confirmed higher low at bar `i` means that among strict pivots (order 2) on
-that symbol and timeframe whose `confirmed_index <= i`, there are at least two
-confirmed pivot lows and the latest confirmed low price is strictly greater
-than the preceding confirmed low price. Each reclaim is assigned to the
-`higher_low` bucket when that condition holds and to `alone` otherwise,
-including when fewer than two pivot lows are known. The buckets are
-`sma20_alone`, `sma20_higher_low`, `sma50_alone` and `sma50_higher_low`.
-Direction is `bull` with the signal bar low as invalidation. Report buckets by
-timeframe and regime, keeping unknown rows visible.
-
-For all three appendices count candidates, entered trades and closed trades.
-Wins, losses and breakevens use the sign of net R after cost. Report mean net R
-and a 95% percentile interval for cells with at least 30 closed trades, using
-10,000 UTC decision-week cluster resamples with seed 9258 and at least two
-occupied weeks. On the same cells run the existing five-hour-block synthetic
-baseline for seeds 925800–925819 with identical event, regime and exit rules,
-and report the count of qualifying seeds, equal-weight mean and 5th/95th
-percentiles of seed means. Report insufficient data explicitly. The DEV study
-is descriptive and issues no verdict and selects no setup.
+Cells need at least 30 closed trades for a mean and interval. The interval
+resamples occupied UTC decision weeks within each cell as whole clusters,
+10,000 draws, seed 9258, and needs at least two weeks. The null uses the
+existing five-hour-block price bootstrap for seeds 925800 through 925819, with
+the identical candidate, group, regime and exit rules. A seed qualifies for a
+cell with at least 30 closed trades; report the count of qualifying seeds,
+their equal-weight mean and the 5th and 95th percentiles of seed-level mean
+net R. Report insufficient data explicitly as "not enough data". This is a
+descriptive DEV comparison with no setup selection and no verdict. The only
+configuration is fixed here before results; there is no tuning budget or
+post-outcome rule change.

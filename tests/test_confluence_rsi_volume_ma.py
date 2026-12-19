@@ -120,9 +120,10 @@ def test_support_volume_buckets_and_exact_threshold():
         bars = frame(values, lows, highs, volumes)
         events = rvm.volume_candidates(bars, "1h")
         match = [event for event in events if event["decision_at"] == close_at(24)]
-        assert [(event["bucket"], event["direction"], event["invalidation"]) for event in match] == [
-            (bucket, direction, invalidation)
-        ]
+        assert [
+            (event["bucket"], event["direction"], event["invalidation"])
+            for event in match
+        ] == [(bucket, direction, invalidation)]
         assert all(event["available_at"] == event["decision_at"] for event in match)
 
 

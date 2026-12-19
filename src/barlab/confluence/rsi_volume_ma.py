@@ -170,16 +170,18 @@ def support_candidates(
     """Classify active support-zone touches by completed-bar volume and close."""
     width = BAR_WIDTHS[tf]
     support = [
-        zone for zone in zones if zone.get("direction") == "bull" and zone.get("tf") == tf
+        zone
+        for zone in zones
+        if zone.get("direction") == "bull" and zone.get("tf") == tf
     ]
     volumes = [float(row["volume"]) for row in rows]
     candidates: list[dict[str, object]] = []
     for index, row in enumerate(rows):
         if index < VOLUME_BASELINE_BARS:
             continue
-        baseline = sum(
-            volumes[index - VOLUME_BASELINE_BARS : index]
-        ) / VOLUME_BASELINE_BARS
+        baseline = (
+            sum(volumes[index - VOLUME_BASELINE_BARS : index]) / VOLUME_BASELINE_BARS
+        )
         if baseline <= 0:
             continue
         ratio = volumes[index] / baseline
@@ -372,7 +374,9 @@ def statistics(real: pl.DataFrame, null_frames: list[pl.DataFrame]) -> str:
     cells = _cells(real)
     baselines: dict[tuple, list[float]] = defaultdict(list)
     for frame in null_frames:
-        for key, cell in _cells(frame.filter(pl.col("outcome_status") == "closed")).items():
+        for key, cell in _cells(
+            frame.filter(pl.col("outcome_status") == "closed")
+        ).items():
             if cell.height >= MIN_SAMPLES:
                 baselines[key].append(float(cell["net_r"].mean()))
 
@@ -403,9 +407,7 @@ def statistics(real: pl.DataFrame, null_frames: list[pl.DataFrame]) -> str:
                     closed = cell.filter(pl.col("outcome_status") == "closed")
                     entered = cell.filter(
                         pl.col("entry_at").is_not_null()
-                        & ~pl.col("outcome_status").is_in(
-                            ["invalid_risk", "tiny_risk"]
-                        )
+                        & ~pl.col("outcome_status").is_in(["invalid_risk", "tiny_risk"])
                     ).height
                     counts = Counter(np.sign(closed["net_r"].to_numpy()))
                     mean = interval = baseline = baseline_interval = "not enough data"
@@ -440,7 +442,9 @@ def _write_parquet(frame: pl.DataFrame, path: Path) -> None:
 def run(root: Path, out: Path) -> None:
     _, end = study.WINDOWS["dev"]
     records = [
-        row for row in study.archive_index(root) if study._bounds(row["period"])[0] < end
+        row
+        for row in study.archive_index(root)
+        if study._bounds(row["period"])[0] < end
     ]
     symbols = sorted({row["symbol"] for row in records})
     if not symbols:

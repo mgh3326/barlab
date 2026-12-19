@@ -1,4 +1,5 @@
 from datetime import timedelta
+from math import nextafter
 
 import polars as pl
 import pytest
@@ -11,16 +12,29 @@ from tests.test_confluence_combos import AT, event
 HOUR = timedelta(hours=1)
 
 
-def outcomes(kind, candles, *, signal=2, stop=95.0, short=False, peer=False):
-    close_at = AT + (signal + 1) * HOUR
+def outcomes(
+    kind,
+    candles,
+    *,
+    signal=2,
+    stop=95.0,
+    short=False,
+    peer=False,
+    hours=None,
+    zone=None,
+):
+    hours = list(range(len(candles))) if hours is None else hours
+    close_at = AT + (hours[signal] + 1) * HOUR
+    if zone is None:
+        zone = (130.0, 140.0) if short else (100.0, 110.0)
     rows = [
         event(
             kind,
             decision_at=close_at,
             available_at=close_at,
             direction="bear" if short else "bull",
-            zone_lo=130.0 if short else 100.0,
-            zone_hi=140.0 if short else 110.0,
+            zone_lo=zone[0],
+            zone_hi=zone[1],
             invalidation=240 - stop if short else stop,
         )
     ]
@@ -32,7 +46,7 @@ def outcomes(kind, candles, *, signal=2, stop=95.0, short=False, peer=False):
         [
             {
                 "symbol": "X",
-                "time": AT + index * HOUR,
+                "time": AT + hours[index] * HOUR,
                 "open": 240 - close if short else close,
                 "high": 240 - low if short else high,
                 "low": 240 - high if short else low,
@@ -178,3 +192,32 @@ def test_runner_uses_only_dev_bars_for_actual_and_null(tmp_path, monkeypatch):
     assert "| 1h | order_block | trend | #33 |" in report
     assert "| 1h | order_block | trend | Rule |" in report
     assert len(list(out.glob("_cache/*/*/*.parquet"))) == 2
+
+
+def test_adjacent_fvg_prices_keep_positive_full_fill_risk():
+    far = 1.0
+    near = nextafter(far, 2.0)
+    rule = outcomes(
+        "fvg",
+        [(0.9, far, 0.95), (0.98, 1.1, 1.05), (near, 1.15, 1.1), (far, 1.2, 1.1)],
+        zone=(far, near),
+    ).row(0, named=True)
+    assert rule["outcome_status"] == "closed"
+    assert rule["exit_reason"] == "stop" and rule["filled_far"]
+    assert rule["net_r"] == pytest.approx(
+        -1 - 0.0025 / (0.375 * (near - far)), rel=1e-15
+    )
+
+
+@pytest.mark.parametrize(
+    "kind,hours", [("fvg", [0, 2, 3, 4]), ("order_block", [0, 1, 3, 4])]
+)
+def test_formation_gap_keeps_candidate_without_scoring(kind, hours):
+    rule = outcomes(
+        kind,
+        [(90, 100, 95), (95, 125, 105), (110, 130, 125), (95, 140, 120)],
+        hours=hours,
+    ).row(0, named=True)
+    assert rule["combination"] == kind
+    assert rule["outcome_status"] == "missing_formation"
+    assert rule["entry_at"] is None and rule["net_r"] is None

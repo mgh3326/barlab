@@ -12,7 +12,7 @@ from .events import BAR_WIDTHS
 from .outcomes import HORIZON_BARS, ROUND_TRIP_COST
 
 WEIGHTS = (0.25, 0.25, 0.5)
-ANCHORS = {"order_block", "fvg", "sweep"}
+FORMATION_LENGTH = {"order_block": 2, "fvg": 3, "sweep": 1}
 LEVELS = ("near", "mid", "far")
 SCHEMA = {
     "entry_at": pl.Datetime("us", "UTC"),
@@ -27,7 +27,7 @@ SCHEMA = {
 
 @dataclass(frozen=True)
 class Plan:
-    # Prices are oriented so favorable movement is always upward.
+    # Orders and targets are offsets from the initial stop in favorable direction.
     sign: int
     orders: tuple[tuple[float, float], ...]
     stop: float
@@ -36,7 +36,7 @@ class Plan:
 
     @property
     def risk(self) -> float:
-        return sum(price * weight for price, weight in self.orders) - self.stop
+        return sum(offset * weight for offset, weight in self.orders)
 
 
 def _next_level(levels: list[float], price: float) -> float | None:
@@ -44,27 +44,36 @@ def _next_level(levels: list[float], price: float) -> float | None:
     return levels[index] if index < len(levels) else None
 
 
-def _plan(event: dict, bars: list[Bar], index: int, levels: list[float]) -> Plan | None:
+def _plan(event: dict, formation: list[Bar], levels: list[float]) -> Plan | None:
     sign = 1 if event["direction"] == "bull" else -1
     kind = event["evidence_type"]
-    signal = bars[index]
     if kind == "sweep":
-        orders = ((sign * signal.close, 1.0),)
+        entry = sign * formation[-1].close
         stop = sign * event["invalidation"]
-        target1 = _next_level(levels, orders[0][0])
+        orders = ((entry - stop, 1.0),)
+        target1 = _next_level(levels, entry)
         if target1 is None:
             return None
     else:
-        first = index - (1 if kind == "order_block" else 2)
-        if first < 0:
-            return None
         far, near = sorted(sign * event[key] for key in ("zone_lo", "zone_hi"))
-        orders = tuple(zip((near, (near + far) / 2, far), WEIGHTS, strict=True))
         stop = far if kind == "fvg" else sign * event["invalidation"]
-        target1 = max(
-            row.high if sign > 0 else -row.low for row in bars[first : index + 1]
+        far_offset, near_offset = far - stop, near - stop
+        orders = tuple(
+            zip(
+                (near_offset, (near_offset + far_offset) / 2, far_offset),
+                WEIGHTS,
+                strict=True,
+            )
         )
-    return Plan(sign, orders, stop, target1, _next_level(levels, target1))
+        target1 = max(row.high if sign > 0 else -row.low for row in formation)
+    target2 = _next_level(levels, target1)
+    return Plan(
+        sign,
+        orders,
+        stop,
+        target1 - stop,
+        target2 - stop if target2 is not None else None,
+    )
 
 
 def _simulate(
@@ -74,18 +83,18 @@ def _simulate(
     result = dict(outcome_status="invalid_risk")
     if not isfinite(risk) or risk <= 0:
         return result
-    planned_r = (plan.target1 - plan.stop - risk) / risk
+    planned_r = (plan.target1 - risk) / risk
     if planned_r < 1.5 and not isclose(planned_r, 1.5, rel_tol=1e-12):
         return dict(outcome_status="skipped_r")
 
     split = len(plan.orders) == len(WEIGHTS)
     result.update(outcome_status="incomplete_window", split_posted=split)
-    filled = notional = gross = 0.0
+    filled = weighted_offset = gross = 0.0
     remaining_orders = list(enumerate(plan.orders))
-    active_stop = plan.stop
+    active_stop = 0.0
     t1_hit = False
     if not split:
-        filled, notional = 1.0, plan.orders[0][0]
+        filled, weighted_offset = 1.0, plan.orders[0][0]
         remaining_orders.clear()
         result["entry_at"] = signal_close
 
@@ -97,19 +106,21 @@ def _simulate(
         if not all(isfinite(value) for value in (low, high, bar.close)):
             result["outcome_status"] = "invalid_bar"
             break
+        low -= plan.stop
+        high -= plan.stop
         added = False
         while remaining_orders and low <= remaining_orders[0][1][0]:
-            level, (price, weight) = remaining_orders.pop(0)
+            level, (entry_offset, weight) = remaining_orders.pop(0)
             added = True
             filled += weight
-            notional += price * weight
+            weighted_offset += entry_offset * weight
             result.setdefault("entry_at", bar.time)
             result[f"filled_{LEVELS[level]}"] = True
         if not filled:
             if offset == HORIZON_BARS - 1:
                 result["outcome_status"] = "no_entry"
             continue
-        average = notional / filled
+        average = weighted_offset / filled
         if low <= active_stop:
             exit_price = active_stop
             reason = "break_even" if t1_hit else "stop"
@@ -122,10 +133,11 @@ def _simulate(
             if t1_hit and plan.target2 is not None and high >= plan.target2:
                 exit_price, reason = plan.target2, "target2"
             elif offset == HORIZON_BARS - 1:
-                exit_price, reason = plan.sign * bar.close, "deadline"
+                exit_price, reason = plan.sign * bar.close - plan.stop, "deadline"
             else:
                 continue
         gross += filled * (0.5 if t1_hit else 1.0) * (exit_price - average)
+        notional = filled * plan.stop + weighted_offset
         result.update(
             outcome_status="closed",
             exit_reason=reason,
@@ -148,7 +160,7 @@ def label_rule_outcomes(
     results = [{"outcome_status": "no_rule"} for _ in range(candidates.height)]
     supported = (
         candidates.with_row_index("_rule_row")
-        .filter(pl.col("evidence_type").is_in(sorted(ANCHORS)))
+        .filter(pl.col("evidence_type").is_in(sorted(FORMATION_LENGTH)))
         .sort("decision_at")
     )
     for (symbol, tf), group in supported.group_by("symbol", "tf"):
@@ -174,7 +186,16 @@ def label_rule_outcomes(
                     pivot.price if pivot.is_high else -pivot.price,
                 )
                 pivot = next(pivots, None)
-            plan = _plan(event, rows, index, levels[event["direction"] == "bull"])
+            length = FORMATION_LENGTH[event["evidence_type"]]
+            first = index + 1 - length
+            formation = rows[max(0, first) : index + 1]
+            if first < 0 or any(
+                right.time - left.time != width
+                for left, right in zip(formation, formation[1:])
+            ):
+                results[out] = {"outcome_status": "missing_formation"}
+                continue
+            plan = _plan(event, formation, levels[event["direction"] == "bull"])
             results[out] = (
                 _simulate(plan, rows, index, event["decision_at"], width)
                 if plan is not None

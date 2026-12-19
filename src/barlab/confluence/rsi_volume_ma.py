@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -33,7 +34,12 @@ BUCKETS = {
         "rsi30_follow",
         "rsi30_fade",
     ),
-    "volume_spike_support": ("spike_reclaim", "spike_below", "no_spike"),
+    "volume_spike_support": (
+        "spike_reclaim",
+        "spike_below",
+        "no_spike_reclaim",
+        "no_spike_below",
+    ),
     "sma_reclaim": (
         "sma20_alone",
         "sma20_higher_low",
@@ -79,6 +85,18 @@ def _rsi_value(average_gain: float, average_loss: float) -> float:
     if average_loss == 0:
         return 100.0 if average_gain > 0 else 50.0
     return 100 - 100 / (1 + average_gain / average_loss)
+
+
+def _strictly_above(value: float, reference: float) -> bool:
+    return value > reference and not math.isclose(
+        value, reference, rel_tol=1e-12, abs_tol=0.0
+    )
+
+
+def _strictly_below(value: float, reference: float) -> bool:
+    return value < reference and not math.isclose(
+        value, reference, rel_tol=1e-12, abs_tol=0.0
+    )
 
 
 def wilder_rsi(closes: list[float], period: int = RSI_PERIOD) -> list[float | None]:
@@ -175,11 +193,11 @@ def support_candidates(
                 continue
             spike = ratio >= VOLUME_SPIKE_RATIO
             if close > zone_hi:
-                bucket = "spike_reclaim" if spike else "no_spike"
+                bucket = "spike_reclaim" if spike else "no_spike_reclaim"
                 direction = "bull"
                 invalidation = low
-            elif close < zone_lo and spike:
-                bucket = "spike_below"
+            elif close < zone_lo:
+                bucket = "spike_below" if spike else "no_spike_below"
                 direction = "bear"
                 invalidation = high
             else:
@@ -237,13 +255,10 @@ def sma_candidates(bars: pl.DataFrame, tf: str) -> list[dict[str, object]]:
             for row in rows
         ]
         closes = [bar.close for bar in bars_rows]
-        prefix = [0.0]
-        for close in closes:
-            prefix.append(prefix[-1] + close)
         smas: dict[int, list[float | None]] = {}
         for period in SMA_PERIODS:
             smas[period] = [
-                (prefix[i + 1] - prefix[i + 1 - period]) / period
+                math.fsum(closes[i + 1 - period : i + 1]) / period
                 if i + 1 >= period
                 else None
                 for i in range(len(closes))
@@ -266,23 +281,27 @@ def sma_candidates(bars: pl.DataFrame, tf: str) -> list[dict[str, object]]:
                 if index < period:
                     continue
                 current, previous = smas[period][index], smas[period][index - 1]
-                if current is None or previous is None:
+                if (
+                    current is None
+                    or previous is None
+                    or not _strictly_above(closes[index], current)
+                    or not _strictly_below(closes[index - 1], previous)
+                ):
                     continue
-                if closes[index] > current and closes[index - 1] < previous:
-                    decision_at = bar_close_at(row["time"], width, "crypto")
-                    suffix = "higher_low" if higher_low else "alone"
-                    candidates.append(
-                        {
-                            "study": "sma_reclaim",
-                            "bucket": f"sma{period}_{suffix}",
-                            "symbol": symbol,
-                            "tf": tf,
-                            "direction": "bull",
-                            "decision_at": decision_at,
-                            "available_at": decision_at,
-                            "invalidation": float(row["low"]),
-                        }
-                    )
+                decision_at = bar_close_at(row["time"], width, "crypto")
+                suffix = "higher_low" if higher_low else "alone"
+                candidates.append(
+                    {
+                        "study": "sma_reclaim",
+                        "bucket": f"sma{period}_{suffix}",
+                        "symbol": symbol,
+                        "tf": tf,
+                        "direction": "bull",
+                        "decision_at": decision_at,
+                        "available_at": decision_at,
+                        "invalidation": float(row["low"]),
+                    }
+                )
     return candidates
 
 
@@ -368,12 +387,15 @@ def statistics(real: pl.DataFrame, null_frames: list[pl.DataFrame]) -> str:
         f"{study.BOOTSTRAP_DRAWS:,} UTC-week resamples. The five-hour-block null "
         f"uses {len(null_frames)} seeds with the same threshold per seed.",
         "",
-        "| TF | Regime | Bucket | Candidates | Entered | Closed | W/L/BE | "
-        "Mean net R | 95% CI | Null seeds | Null mean net R | Null p5–p95 |",
-        "|---|---|---|---:|---:|---:|---|---:|---|---:|---:|---|",
     ]
     for study_name, buckets in BUCKETS.items():
-        lines += ["", f"## {TITLES[study_name]}", ""]
+        lines += [
+            f"## {TITLES[study_name]}",
+            "",
+            "| TF | Regime | Bucket | Candidates | Entered | Closed | W/L/BE | "
+            "Mean net R | 95% CI | Null seeds | Null mean net R | Null p5–p95 |",
+            "|---|---|---|---:|---:|---:|---|---:|---|---:|---:|---|",
+        ]
         for tf in study.TF:
             for regime in combos.REGIMES:
                 for bucket in buckets:
@@ -404,6 +426,7 @@ def statistics(real: pl.DataFrame, null_frames: list[pl.DataFrame]) -> str:
                         f"{mean} | {interval} | {len(values)} | {baseline} | "
                         f"{baseline_interval} |"
                     )
+        lines.append("")
     return "\n".join(lines) + "\n"
 
 
@@ -422,7 +445,7 @@ def run(root: Path, out: Path) -> None:
     symbols = sorted({row["symbol"] for row in records})
     if not symbols:
         raise ValueError("archive has no DEV shards")
-    cache = out / "_cache" / "dev" / study._cache_key(records)
+    cache = out / "_cache" / "rsi-volume-ma" / "dev" / study._cache_key(records)
     real_parts: list[pl.DataFrame] = []
     synthetic: list[list[pl.DataFrame]] = [[] for _ in study.NULL_SEEDS]
     for symbol in symbols:

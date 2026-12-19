@@ -2,7 +2,9 @@ from datetime import UTC, datetime, timedelta
 
 import polars as pl
 
+from barlab.confluence import combos, study
 from barlab.confluence import rsi_volume_ma as rvm
+from tests.test_confluence_study import archive_fixture
 
 START = datetime(2024, 1, 1, tzinfo=UTC)
 WIDTH = timedelta(hours=1)
@@ -102,16 +104,16 @@ def test_support_volume_buckets_and_exact_threshold():
     for close, volume, bucket, direction, invalidation in [
         (99.5, 200.0, "spike_reclaim", "bull", 98.2),
         (97.0, 250.0, "spike_below", "bear", 100.2),
-        (99.5, 150.0, "no_spike", "bull", 98.2),
+        (99.5, 150.0, "no_spike_reclaim", "bull", 98.2),
+        (97.0, 150.0, "no_spike_below", "bear", 100.2),
     ]:
         bars = support_rows()
         values = bars.get_column("close").to_list()
         values[24] = close
         lows = bars.get_column("low").to_list()
-        if bucket == "spike_below":
-            lows[24] = 96.5
         highs = bars.get_column("high").to_list()
-        if bucket == "spike_below":
+        if direction == "bear":
+            lows[24] = 96.5
             highs[24] = 100.2
         volumes = [100.0] * len(values)
         volumes[24] = volume
@@ -165,6 +167,11 @@ def test_sma_reclaim_alone_and_with_confirmed_higher_low():
     ]
 
 
+def test_sma_reclaim_does_not_fire_on_equal_flat_window():
+    closes = [100.0] + [0.1] * 20
+    assert rvm.sma_candidates(frame(closes), "1h") == []
+
+
 def test_sma50_reclaim_and_prefix_causality():
     closes = [100.0] * 49 + [80.0, 120.0, 125.0]
     bars = frame(closes)
@@ -189,12 +196,46 @@ def test_sma_prefix_causality():
 
 def test_sma_does_not_look_ahead_for_pivot_confirmation():
     closes = [100.0] * 20 + [90.0, 95.0, 100.0, 105.0, 110.0]
-    lows = [99.0] * 20 + [90.0, 90.0, 90.0, 104.0, 109.0]
+    lows = [99.0] * 20 + [90.0, 89.0, 90.0, 104.0, 109.0]
     lows[2] = 90.0
     lows[6] = 92.0
     highs = [101.0] * 20 + [91.0, 96.0, 101.0, 106.0, 111.0]
     bars = frame(closes, lows, highs)
-    events = rvm.sma_candidates(bars, "1h")
-    first = next(event for event in events if event["bucket"].startswith("sma20"))
-    assert first["decision_at"] == close_at(22)
-    assert first["bucket"] == "sma20_higher_low"
+    full = rvm.sma_candidates(bars, "1h")
+    truncated = rvm.sma_candidates(bars.head(23), "1h")
+    for events in (full, truncated):
+        at_cross = [event for event in events if event["decision_at"] == close_at(22)]
+        assert [(event["bucket"], event["direction"]) for event in at_cross] == [
+            ("sma20_higher_low", "bull")
+        ]
+
+
+def test_statistics_repeats_table_header_before_each_study():
+    schema = {
+        "study": pl.String,
+        "bucket": pl.String,
+        "tf": pl.String,
+        "regime": pl.String,
+        "decision_at": pl.Datetime("us", "UTC"),
+        "entry_at": pl.Datetime("us", "UTC"),
+        "outcome_status": pl.String,
+        "net_r": pl.Float64,
+    }
+    text = rvm.statistics(pl.DataFrame(schema=schema), [])
+    lines = text.splitlines()
+    for title in rvm.TITLES.values():
+        index = lines.index(f"## {title}")
+        assert lines[index + 1] == ""
+        assert lines[index + 2].startswith("| TF | Regime | Bucket |")
+        assert lines[index + 3].startswith("|---")
+        assert lines[index + 4].startswith("| 1h |")
+    assert "| 1h | trend | no_spike_below |" in text
+
+
+def test_runner_cache_namespace_allows_combos_same_out(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    archive_fixture(source)
+    monkeypatch.setattr(study, "NULL_SEEDS", (925800,))
+    out = tmp_path / "out"
+    assert rvm.main(["--archive-root", str(source), "--out", str(out)]) == 0
+    assert combos.main(["--archive-root", str(source), "--out", str(out)]) == 0

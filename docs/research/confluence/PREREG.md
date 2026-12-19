@@ -229,11 +229,13 @@ zone). Buckets are:
 
 - `spike_reclaim`: spike and close above the zone, direction `bull`;
 - `spike_below`: spike and close below the zone, direction `bear`;
-- `no_spike`: no spike and close above the zone, direction `bull`.
+- `no_spike_reclaim`: no spike and close above the zone, direction `bull`;
+- `no_spike_below`: no spike and close below the zone, direction `bear`.
 
-A no-spike close below the zone is not a candidate in this appendix. Signal
-bar low is invalidation for `bull`, signal bar high for `bear`. Report buckets
-by timeframe and regime, keeping unknown rows visible.
+Round-1 review corrected the initial bucket list, which omitted the no-spike
+close-below control; the DEV run was regenerated with these four buckets.
+Signal bar low is invalidation for `bull`, signal bar high for `bear`. Report
+buckets by timeframe and regime, keeping unknown rows visible.
 
 ## DEV-only SMA reclaim and confirmed higher low (hk 9354)
 

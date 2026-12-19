@@ -136,3 +136,45 @@ all seeds 925800–925819 and the identical candidate, regime and exit rules.
 Report the equal-weight mean and 5th/95th percentiles of seed-level net R
 means, with the count of seeds meeting the same 30-closed-trade threshold.
 The DEV study is descriptive and does not select a setup or issue a verdict.
+
+## DEV-only rule entries and exits (hk 9340)
+
+Reuse hk 9338's archive, eligibility, exact sets, regimes, null seeds and
+statistics. Keep all primary events in the candidate counts. Apply the new
+trade model only to candidates anchored by OB, FVG or sweep. Other evidence
+still contributes to exact sets. All archived inputs must be DEV or warmup.
+
+For a long OB or FVG, place 25%, 25% and 50% of planned units at the near
+edge, midpoint and far edge, starting on the bar after the signal closes.
+Use the OB candle's wick or the FVG's far edge as the common stop. T1 is the
+highest high in the two-bar OB formation or three-bar FVG formation. For a
+sweep enter at the reclaim close, with the sweep wick as stop. T1 is the
+closest confirmed opposite swing level strictly beyond entry. Use the
+existing sweep events, including horizontal-level sweeps, which represent
+zones of prior confirmed swings. Mirror all prices for shorts.
+
+Use the existing strict pivot definition. T2 is the closest confirmed
+opposite swing level strictly beyond T1, known when the signal closes. If
+T2 is unavailable, manage the remainder with the moved stop and deadline.
+If a sweep has no T1, leave it unscored. Require strictly positive planned
+risk and at least 1.5 gross R to T1 using the full-fill weighted entry.
+Size the full order for 1% planned risk. Measure partial positions against
+the same full-order risk and charge 25 bps of filled entry notional.
+
+On a bar with both stop and target touches, execute the active stop first.
+For a working ladder, count limits reached on the way to the initial stop,
+including the coincident FVG far-edge fill, and stop them at that level.
+A bar that adds a limit fill can stop the position but cannot take profit.
+At T1 exit half the filled units and cancel the unfilled limits. The stop
+moves to the weighted filled entry starting on the following bar. T2 can
+execute on the T1 bar if the initial stop was untouched. Fill at quoted
+levels on threshold touches. Use hk 9338's 48 bars following the signal
+close for entry and management, including for sweeps. At the deadline close
+any remainder at the bar close and expire outstanding orders. A missing
+bar before resolution leaves the outcome unscored.
+
+Report skipped-by-R counts and per-level touches that filled as a fraction
+of posted split orders in each cell. Sweep entries are excluded from the
+split-order denominator. Pair each result with the published hk 9338 cell,
+which used a different entry, exit and anchor mix. The comparison is
+descriptive and makes no setup selection or verdict.

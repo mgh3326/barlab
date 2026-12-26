@@ -14,8 +14,8 @@ from barlab.kr_screener.catalog import PRESETS
 from barlab.kr_screener.compare import diff_publication
 from barlab.kr_screener.evaluation import evaluate
 from barlab.kr_screener.technicals import technical_metrics
+from barlab.krx_calendar import trading_sessions_in_range
 from barlab.session import KST
-from barlab.signals.krx_calendar import trading_sessions_in_range
 
 DAY = date(2026, 12, 14)
 CUTOFF = datetime(2026, 12, 14, 23, 45, tzinfo=UTC)
@@ -634,20 +634,22 @@ def test_child_failure_rolls_back_parent():
     assert writer.transactions == []
 
 
-def test_failed_batch_publishes_no_preset(monkeypatch):
+def test_failed_batch_publishes_no_preset(monkeypatch, capsys):
     writer = Writer(reject_preset="high_dividend")
     _wire(monkeypatch, Reader(), writer)
-    with pytest.raises(RuntimeError, match="preset publication failed"):
-        cli.main(
-            [
-                "run",
-                "--all",
-                "--date",
-                str(DAY),
-                "--cutoff",
-                CUTOFF.isoformat(),
-                "--commit",
-            ]
-        )
+    code = cli.main(
+        [
+            "run",
+            "--all",
+            "--date",
+            str(DAY),
+            "--cutoff",
+            CUTOFF.isoformat(),
+            "--commit",
+        ]
+    )
+    assert code == 2
+    output = capsys.readouterr()
+    assert "preset publication failed" in output.err and not output.out
     assert writer.closed
     assert writer.transactions == []

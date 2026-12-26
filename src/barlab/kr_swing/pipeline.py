@@ -18,14 +18,14 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import polars as pl
 
-from barlab.signals import krx_calendar
-from barlab.signals.pipeline import KST_TZ, today_kst
+from barlab import krx_calendar
+from barlab.kst import KST_TZ, kst_date, kst_midnight, today_kst
 
 from . import rules
 from .rules import Bar, OutcomeRow
@@ -67,13 +67,13 @@ class Loaded:
     @property
     def settled(self) -> bool:
         """Whether the latest write falls on a KST date after the session."""
-        return self.ingested is not None and _kst_date(self.ingested) > self.session
+        return self.ingested is not None and kst_date(self.ingested) > self.session
 
     @property
     def settled_by_later_write(self) -> bool:
         """Whether a later write settles a legacy or same-day-first receipt."""
         return self.settled and (
-            self.received is None or _kst_date(self.received) == self.session
+            self.received is None or kst_date(self.received) == self.session
         )
 
 
@@ -151,17 +151,6 @@ def next_open_is_enterable(capture_time: datetime, entry_session: date) -> bool:
     return capture_time <= opened
 
 
-def _kst_midnight(day: date) -> datetime:
-    return datetime.combine(day, time(0), tzinfo=KST_TZ)
-
-
-def _kst_date(moment: datetime) -> date:
-    """KST calendar date of a timestamp (naive values are UTC)."""
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone(KST_TZ).date()
-
-
 def _trailing_sessions(day: date, count: int) -> frozenset[date]:
     """The ``count`` KRX sessions ending at ``day`` (inclusive)."""
     sessions = [day]
@@ -191,12 +180,12 @@ async def _load_bars(
     rows = await conn.fetch(
         _BARS_SQL,
         list(symbols),
-        _kst_midnight(start_day),
-        _kst_midnight(end_day),
+        kst_midnight(start_day),
+        kst_midnight(end_day),
     )
     series: dict[str, list[Loaded]] = defaultdict(list)
     for row in rows:
-        session_day = _kst_date(row["time"])
+        session_day = kst_date(row["time"])
         bar = Bar(
             session=session_day,
             open=_decimal(row["open"]),
@@ -457,7 +446,7 @@ async def plan_session(
             and official_row["market"] == row["exchange"].lower()
             and official_row["full_day_zero_volume"] is True
             and official_row["first_received_at"] is not None
-            and _kst_date(official_row["first_received_at"]) > day
+            and kst_date(official_row["first_received_at"]) > day
         ):
             documented["official_zero_volume"] += 1
             continue
@@ -471,7 +460,7 @@ async def plan_session(
         for row in official_rows
         if row["close_price"] is not None
         and row["first_received_at"] is not None
-        and _kst_date(row["first_received_at"]) > day
+        and kst_date(row["first_received_at"]) > day
     }
 
     required = _trailing_sessions(day, rules.BREAKOUT_LOOKBACK + 1)

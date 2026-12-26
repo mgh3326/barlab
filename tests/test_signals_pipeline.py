@@ -376,3 +376,22 @@ def test_frame_builders_materialize_non_sequence_rows() -> None:
     ingested = _kst(DAY + timedelta(days=1), 7, 10)
     bars = pipeline.bars_frame([_rec(_BKEYS, _bar(DAY, ingested))])
     assert bars.height == 1 and bars["session"].to_list() == [DAY]
+
+
+def test_bars_sharing_a_session_keep_the_query_order() -> None:
+    # Enough rows that an unstable sort reorders the ties.
+    ingested = _kst(DAY + timedelta(days=1), 7, 10)
+    symbols = [f"{n:06d}" for n in range(300)]
+    records = [
+        _bar(DAY, ingested, symbol=symbol, close=str(100 + n))
+        for symbol in reversed(symbols)
+        for n in range(20)
+    ]
+    bars = pipeline.bars_frame(records)
+    official = pipeline.official_frame([])
+    inputs, _ = pipeline.assemble_universe(
+        [_universe(symbol) for symbol in symbols], bars, official, DAY
+    )
+    expected = [str(100 + n) for n in range(20)]
+    assert bars["close"].to_list() == expected * len(symbols)
+    assert {item.bars[DAY].close for item in inputs} == {Decimal("119")}

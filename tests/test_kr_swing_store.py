@@ -17,7 +17,7 @@ from barlab.kr_swing import rules, store
 from barlab.kr_swing.pipeline import LabelPlan, Loaded, publish_items
 from barlab.kr_swing.rules import Bar
 from barlab.kr_swing.store import SignalRecord
-from barlab.signals.pipeline import KST_TZ
+from barlab.kst import KST_TZ
 
 DAY = date(2026, 12, 4)
 ENTRY_DAY = date(2026, 12, 7)

@@ -11,13 +11,13 @@ from typing import Any, Literal
 
 import asyncpg
 
-from barlab.session import KST, regular_session_bounds
-from barlab.signals.krx_calendar import (
+from barlab.krx_calendar import (
     is_trading_session,
     next_trading_session,
     previous_trading_session,
     trading_sessions_in_range,
 )
+from barlab.session import KST, regular_session_bounds
 from barlab.signals.pipeline import bars_frame
 from barlab.technical_rating.votes import DEFINITION_VERSION as TECHNICAL_RATING_VERSION
 

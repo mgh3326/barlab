@@ -1,5 +1,6 @@
-"""Transaction boundaries for pi readers and writers."""
+"""Connections, transactions and write helpers for the pi database."""
 
+import json
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -40,15 +41,20 @@ async def pi_read_transaction(
         await connection.close()
 
 
-@asynccontextmanager
-async def pi_write_transaction() -> AsyncIterator[asyncpg.Connection]:
+async def connect_writer() -> asyncpg.Connection:
+    """Open the writer connection from ``AT_PI_WRITE_DSN`` only."""
     dsn = os.environ.get(AT_PI_WRITE_DSN)
     if not dsn:
         raise RuntimeError(f"{AT_PI_WRITE_DSN} is not set")
     try:
-        connection = await asyncpg.connect(dsn)
+        return await asyncpg.connect(dsn)
     except Exception:
         raise ConnectionError("pi write database connection failed") from None
+
+
+@asynccontextmanager
+async def pi_write_transaction() -> AsyncIterator[asyncpg.Connection]:
+    connection = await connect_writer()
     try:
         async with connection.transaction():
             yield connection
@@ -56,3 +62,13 @@ async def pi_write_transaction() -> AsyncIterator[asyncpg.Connection]:
         raise RuntimeError("pi write transaction failed") from None
     finally:
         await connection.close()
+
+
+def canonical_json(value: object) -> str:
+    """The text the stores bind to jsonb parameters."""
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+
+def inserted_rows(status: str) -> int:
+    """asyncpg command tag 'INSERT 0 n' -> n."""
+    return int(status.rsplit(" ", 1)[-1])

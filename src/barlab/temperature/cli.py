@@ -19,15 +19,14 @@ The schedule is not registered here; see deploy/dagu/barlab-kr-market-temperatur
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from datetime import date
 
-from barlab.pi import pi_read_transaction
-from barlab.signals import krx_calendar
-from barlab.signals.pipeline import today_kst
-from barlab.signals.store import connect_writer
+from barlab import krx_calendar
+from barlab.job import run_job
+from barlab.kst import today_kst
+from barlab.pi import connect_writer, pi_read_transaction
 
 from . import store
 from .compare import compare_session
@@ -110,7 +109,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
-    return asyncio.run(record(args.date, commit=args.commit, compare=args.compare))
+    return run_job(record(args.date, commit=args.commit, compare=args.compare))
 
 
 if __name__ == "__main__":

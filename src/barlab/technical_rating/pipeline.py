@@ -27,7 +27,7 @@ from typing import Any
 
 import polars as pl
 
-from barlab.signals.pipeline import KST_TZ
+from barlab.kst import KST_TZ
 
 from .sessions import Market, session_bounds
 from .votes import DEFINITION_VERSION, Bar, calculate

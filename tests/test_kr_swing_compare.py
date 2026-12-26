@@ -13,7 +13,7 @@ from barlab.kr_swing import cli, rules
 from barlab.kr_swing.compare import _diff_rows, diff_signal_rows
 from barlab.kr_swing.pipeline import SessionPlan
 from barlab.kr_swing.store import SignalRecord
-from barlab.signals.pipeline import KST_TZ
+from barlab.kst import KST_TZ
 
 DAY = date(2026, 12, 4)
 AT = datetime(2026, 12, 5, 8, tzinfo=KST_TZ)
@@ -205,7 +205,7 @@ class LabelCompareReader:
 
 
 def _label_fixture():
-    from barlab.signals import krx_calendar
+    from barlab import krx_calendar
 
     signal_day = date(2026, 12, 4)
     bars = []

@@ -11,14 +11,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import date, datetime
 from functools import lru_cache
-from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
-from barlab.session import SessionSegment, regular_session_bounds
+from barlab.session import ET, SessionSegment, regular_session_bounds
 
-ET = ZoneInfo("America/New_York")
 PRE_OPEN_MIN = 4 * 60
 POST_CLOSE_MIN = 20 * 60
 

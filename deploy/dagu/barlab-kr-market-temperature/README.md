@@ -33,5 +33,5 @@ uv run --locked --project "$BARLAB_HOME" python -m barlab.temperature --compare 
 두지 않고 `timeout_sec`만 둔다 (신호 사본에도 별도 상한이 없다).
 
 종료 코드 0 정상(`dry_run`, `committed`, `already_recorded`), 2 거부(`calendar_unknown`,
-`not_settled_session`, `settled_inputs_unavailable`, `collection_incomplete`), 1은 `--compare` 불일치.
+`not_settled_session`, `settled_inputs_unavailable`, `collection_incomplete`)·실행 실패(DB 연결 등), 1은 `--compare` 불일치.
 `--commit`은 활성 종목 전부에 해당 세션의 정착 봉 또는 문서화된 결손 근거가 있을 때만 쓴다.

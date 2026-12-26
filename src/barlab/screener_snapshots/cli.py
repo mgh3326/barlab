@@ -10,7 +10,6 @@ called; symbols without stored bars are skipped as ``unavailable OHLCV data``.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from collections import Counter
@@ -18,12 +17,14 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from barlab.pi import pi_read_transaction
-from barlab.signals import krx_calendar
+from barlab import krx_calendar
+from barlab.job import run_job
+from barlab.pi import connect_writer, pi_read_transaction
+from barlab.session import exchange_calendar
 
 from .compare import diff_rows
 from .pipeline import add_missing_reasons, build_snapshots
-from .store import changed_rows, connect_writer, load_bars, load_stored, write_changed
+from .store import changed_rows, load_bars, load_stored, write_changed
 
 
 def _print(payload: dict[str, Any]) -> None:
@@ -126,10 +127,9 @@ def _expected_baseline_date(market: str, now: datetime) -> date:
         if previous is None:
             raise ValueError("calendar_unknown")
         return previous
-    import exchange_calendars as xcals
     import pandas as pd
 
-    calendar = xcals.get_calendar("XNYS")
+    calendar = exchange_calendar("us")
     is_session = bool(calendar.is_session(pd.Timestamp(today)))
     if is_session and (local.hour, local.minute) >= (17, 20):
         return today
@@ -146,7 +146,7 @@ def _expected_baseline_date(market: str, now: datetime) -> date:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return asyncio.run(_run(_parse(argv)))
+    return run_job(_run(_parse(argv)))
 
 
 if __name__ == "__main__":

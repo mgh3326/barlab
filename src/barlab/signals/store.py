@@ -15,17 +15,15 @@ transaction; the read side never sees this DSN.
 
 from __future__ import annotations
 
-import json
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
+from barlab.pi import canonical_json, inserted_rows
+
 from .definitions import Definition
 from .rules import Event
-
-AT_PI_WRITE_DSN = "AT_PI_WRITE_DSN"
 
 _INSERT_DEFINITION = """
     INSERT INTO public.kr_signal_definitions
@@ -76,28 +74,6 @@ class RunWritten:
     events_inserted: int
 
 
-def _dumps(value: object) -> str:
-    return json.dumps(value, sort_keys=True, ensure_ascii=False)
-
-
-def _affected(status: str) -> int:
-    """asyncpg command tag 'INSERT 0 n' -> n."""
-    return int(status.rsplit(" ", 1)[-1])
-
-
-async def connect_writer() -> Any:
-    """Open the writer connection from ``AT_PI_WRITE_DSN`` only."""
-    import asyncpg
-
-    dsn = os.environ.get(AT_PI_WRITE_DSN)
-    if not dsn:
-        raise RuntimeError(f"{AT_PI_WRITE_DSN} is not set")
-    try:
-        return await asyncpg.connect(dsn)
-    except Exception:
-        raise ConnectionError("pi write database connection failed") from None
-
-
 async def ensure_definitions(conn: Any, definitions: Mapping[str, Definition]) -> None:
     """Insert missing definitions and refuse any whose stored content differs."""
     for definition in definitions.values():
@@ -105,10 +81,10 @@ async def ensure_definitions(conn: Any, definitions: Mapping[str, Definition]) -
             _INSERT_DEFINITION,
             definition.name,
             definition.version,
-            _dumps(definition.params),
+            canonical_json(definition.params),
             definition.params_sha256,
             definition.basis,
-            _dumps(definition.inference),
+            canonical_json(definition.inference),
         )
         stored = await conn.fetchval(
             _LOAD_DEFINITION, definition.name, definition.version
@@ -138,11 +114,11 @@ async def insert_run(
         session_date,
         input_basis_at,
         last_good_receipt_at,
-        _dumps(dict(definition_versions)),
+        canonical_json(dict(definition_versions)),
         backfilled,
         universe_basis,
-        _dumps(counts),
-        _dumps(undeterminable),
+        canonical_json(counts),
+        canonical_json(undeterminable),
     )
     return int(row["id"]), row["computed_at"]
 
@@ -167,10 +143,10 @@ async def insert_events(
             event.signal,
             event.stage,
             definition_versions[event.signal],
-            _dumps(event.values),
+            canonical_json(event.values),
             first_captured_at,
         )
-        inserted += _affected(status)
+        inserted += inserted_rows(status)
     return inserted
 
 

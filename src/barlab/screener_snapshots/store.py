@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from barlab.screener_snapshots.pipeline import VALUE_COLUMNS, quantize_row
-
-AT_PI_WRITE_DSN = "AT_PI_WRITE_DSN"
 
 _TABLES = {
     "kr": ("kr_symbol_universe", "kr_candles_1d", "venue", "KRX", "Asia/Seoul"),
@@ -87,18 +84,6 @@ async def load_stored(
         dates,
     )
     return {(row["symbol"], row["snapshot_date"]): dict(row) for row in rows}
-
-
-async def connect_writer() -> Any:
-    dsn = os.environ.get(AT_PI_WRITE_DSN)
-    if not dsn:
-        raise RuntimeError(f"{AT_PI_WRITE_DSN} is not set")
-    import asyncpg
-
-    try:
-        return await asyncpg.connect(dsn)
-    except Exception:
-        raise ConnectionError("pi write database connection failed") from None
 
 
 def changed_rows(

@@ -23,15 +23,14 @@ schedule is not registered here; see deploy/dagu/barlab-kr-swing/.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from datetime import date
 
-from barlab.pi import pi_read_transaction
-from barlab.signals.krx_calendar import previous_trading_session
-from barlab.signals.pipeline import today_kst
-from barlab.signals.store import connect_writer
+from barlab.job import run_job
+from barlab.krx_calendar import previous_trading_session
+from barlab.kst import today_kst
+from barlab.pi import connect_writer, pi_read_transaction
 
 from . import store
 from .compare import compare_labels, compare_record
@@ -186,8 +185,8 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
     commit = bool(args.commit)
     if args.command == "record":
-        return asyncio.run(_record(args.date, commit=commit, compare=args.compare))
-    return asyncio.run(_label(args.run_date, commit=commit, compare=args.compare))
+        return run_job(_record(args.date, commit=commit, compare=args.compare))
+    return run_job(_label(args.run_date, commit=commit, compare=args.compare))
 
 
 if __name__ == "__main__":

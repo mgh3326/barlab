@@ -34,4 +34,4 @@ uv run --locked --project "$BARLAB_HOME" python -m barlab.technical_rating --mar
 `timeout_sec`만 둔다.
 
 종료 코드 0 정상(`preview`, `recorded_or_already_present`), 2 마감 전이거나 정착 입력 없음
-(`settled_inputs_unavailable`) 또는 `calendar_unknown`, 1은 `--compare` 불일치.
+(`settled_inputs_unavailable`) 또는 `calendar_unknown`, 실행 실패(DB 연결 등), 1은 `--compare` 불일치.

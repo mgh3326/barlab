@@ -1,13 +1,12 @@
 """KR 프리셋 스크리너와 업종 등급을 계산합니다."""
 
 import argparse
-import asyncio
 from collections import defaultdict
 from contextlib import nullcontext
 from datetime import UTC, date, datetime
 
-from barlab.pi import pi_read_transaction
-from barlab.signals.store import connect_writer
+from barlab.job import run_job
+from barlab.pi import connect_writer, pi_read_transaction
 
 from . import store
 from .catalog import PRESETS, Preset
@@ -166,6 +165,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.commit and args.compare:
         parser.error("--compare와 --commit은 함께 사용할 수 없습니다.")
     try:
-        return asyncio.run(_run(args))
+        return run_job(_run(args), handled=(ValueError,))
     except ValueError as exc:
         parser.error(str(exc))

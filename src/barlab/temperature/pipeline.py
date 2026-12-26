@@ -31,7 +31,7 @@ import hashlib
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -39,8 +39,8 @@ import numpy as np
 import polars as pl
 from asyncpg import PostgresError
 
-from barlab.signals import krx_calendar
-from barlab.signals.pipeline import KST_TZ, KST_ZONE
+from barlab import krx_calendar
+from barlab.kst import KST_TZ, KST_ZONE, kst_midnight
 
 logger = logging.getLogger(__name__)
 
@@ -635,16 +635,12 @@ async def read_indicators(
     return {row["symbol"]: row for row in rows}
 
 
-def _kst_midnight(day: date) -> datetime:
-    return datetime.combine(day, time(0), tzinfo=KST_TZ)
-
-
 async def load_inputs(conn: Any, day: date, sessions: Sequence[date]) -> Sequence[Any]:
     return await conn.fetch(
         _INPUTS_SQL,
         day,
-        _kst_midnight(sessions[0]),
-        _kst_midnight(day + timedelta(days=1)),
+        kst_midnight(sessions[0]),
+        kst_midnight(day + timedelta(days=1)),
     )
 
 

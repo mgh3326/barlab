@@ -24,13 +24,16 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, NamedTuple
 
 import polars as pl
 
-from . import krx_calendar, rules
+from barlab import krx_calendar
+from barlab.kst import KST_ZONE, kst_date, kst_midnight, today_kst
+
+from . import rules
 from .definitions import (
     DEFINITIONS_V1,
     HIGH52,
@@ -43,10 +46,6 @@ from .definitions import (
 UNIVERSE_BASIS = "kr_symbol_universe:current_row_at_record(STOCK,KOSPI|KOSDAQ,active)"
 #: Calendar lookback for the 252-session high and calendar-year RS anchor.
 LOOKBACK_DAYS = 420
-
-#: Fixed-offset KST for instants; the zone name for Polars time-zone ops.
-KST_TZ = timezone(timedelta(hours=9))
-KST_ZONE = "Asia/Seoul"
 
 
 class SignalsRefused(RuntimeError):
@@ -186,17 +185,6 @@ class _SeriesBuilder:
         return SymbolSeries(self.sessions, self.cols)
 
 
-def _kst_midnight(day: date) -> datetime:
-    return datetime.combine(day, time(0), tzinfo=KST_TZ)
-
-
-def _kst_date(moment: datetime) -> date:
-    """KST calendar date of a timestamp (naive values are UTC)."""
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone(KST_TZ).date()
-
-
 def _to_decimal(value: object) -> Decimal:
     return Decimal(str(value))
 
@@ -297,8 +285,8 @@ async def load_frames(
         await conn.fetch(
             _BARS_SQL,
             symbols,
-            _kst_midnight(sessions[0]),
-            _kst_midnight(day + timedelta(days=1)),
+            kst_midnight(sessions[0]),
+            kst_midnight(day + timedelta(days=1)),
         )
         if symbols
         else []
@@ -359,7 +347,7 @@ def assemble_universe(
         volume = _to_decimal(get("volume"))
         ingested = get("ingested_at")
         receipt = get("first_received_at") or ingested
-        settled = ingested is not None and _kst_date(ingested) > session
+        settled = ingested is not None and kst_date(ingested) > session
         source = "kr_candles_1d"
         close_conflict = False
         o_close_raw = get("o_close_price")
@@ -440,10 +428,6 @@ def coverage(inputs: Sequence[rules.SymbolInput], day: date) -> Decimal | None:
 def is_backfilled(day: date, run_day: date) -> bool:
     """True unless ``day`` is the latest settled KRX session as of ``run_day``."""
     return krx_calendar.previous_trading_session(run_day) != day
-
-
-def today_kst() -> date:
-    return datetime.now(KST_TZ).date()
 
 
 def plan_from_inputs(

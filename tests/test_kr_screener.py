@@ -14,8 +14,8 @@ from barlab.kr_screener.catalog import PRESETS
 from barlab.kr_screener.compare import diff_publication
 from barlab.kr_screener.evaluation import evaluate
 from barlab.kr_screener.technicals import technical_metrics
+from barlab.krx_calendar import trading_sessions_in_range
 from barlab.session import KST
-from barlab.signals.krx_calendar import trading_sessions_in_range
 
 DAY = date(2026, 12, 14)
 CUTOFF = datetime(2026, 12, 14, 23, 45, tzinfo=UTC)

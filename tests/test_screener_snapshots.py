@@ -196,7 +196,7 @@ def test_us_daily_midnight_is_the_same_session_date_and_cutoff_is_utc():
 
 
 def test_kr_default_date_uses_sessions_on_weekends_and_holidays():
-    from barlab.signals import krx_calendar
+    from barlab import krx_calendar
 
     saturday_morning = datetime(2026, 12, 12, 10, tzinfo=ZoneInfo("Asia/Seoul"))
     assert _expected_baseline_date("kr", saturday_morning) == date(2026, 12, 11)

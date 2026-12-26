@@ -9,7 +9,7 @@ from statistics import mean, stdev
 import pandas as pd
 import polars as pl
 
-from barlab.signals.pipeline import KST_ZONE
+from barlab.kst import KST_ZONE
 
 from .catalog import Value
 from .financials import ratio

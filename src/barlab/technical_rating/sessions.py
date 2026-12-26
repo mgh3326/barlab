@@ -2,7 +2,7 @@
 
 Ported from auto_trader ``app.services.technical_rating_store.session_bounds``
 and the XNYS parts of ``app.services.market_events.session_calendar``. The KRX
-calendar is shared with the signals (``barlab.signals.krx_calendar``). Every
+calendar is shared with the signals (``barlab.krx_calendar``). Every
 calendar failure fails closed: a date the library cannot positively classify as
 a session is not a session.
 
@@ -19,8 +19,8 @@ import logging
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
-from barlab.signals import krx_calendar
-from barlab.signals.pipeline import KST_TZ
+from barlab import krx_calendar
+from barlab.kst import KST_TZ
 
 from .votes import HISTORY_LIMIT
 

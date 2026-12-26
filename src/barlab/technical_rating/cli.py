@@ -24,8 +24,7 @@ import json
 import sys
 from datetime import UTC, date, datetime
 
-from barlab.pi import pi_read_transaction
-from barlab.signals.store import connect_writer
+from barlab.pi import connect_writer, pi_read_transaction
 
 from . import store
 from .compare import compare_session

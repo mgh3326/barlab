@@ -15,6 +15,7 @@ from decimal import Decimal
 
 import pytest
 
+from barlab import pi
 from barlab.signals import store
 from barlab.signals.definitions import DEFINITIONS_V1
 from barlab.signals.pipeline import UNIVERSE_BASIS, RunPlan
@@ -157,7 +158,7 @@ def test_writer_dsn_is_separate_and_required(monkeypatch) -> None:
     monkeypatch.setenv("AT_PI_READ_DSN", "synthetic-reader")
 
     async def connect():
-        await store.connect_writer()
+        await pi.connect_writer()
 
     with pytest.raises(RuntimeError, match="AT_PI_WRITE_DSN"):
         asyncio.run(connect())

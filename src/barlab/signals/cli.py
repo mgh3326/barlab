@@ -32,16 +32,16 @@ import sys
 from collections import Counter
 from datetime import date
 
-from barlab.pi import pi_read_transaction
+from barlab.krx_calendar import previous_trading_session
+from barlab.kst import today_kst
+from barlab.pi import connect_writer, pi_read_transaction
 
 from . import store
 from .compare import compare_session
-from .krx_calendar import previous_trading_session
 from .pipeline import (
     UNIVERSE_BASIS,
     SignalsRefused,
     plan_session,
-    today_kst,
 )
 from .store import DefinitionDrift
 
@@ -101,7 +101,7 @@ async def _run(day: date | None, *, commit: bool, compare: bool) -> int:
         "peak_rss_mb": round(_peak_rss_mb(), 1),
     }
     if commit:
-        writer = await store.connect_writer()
+        writer = await connect_writer()
         try:
             try:
                 written = await store.write_run(

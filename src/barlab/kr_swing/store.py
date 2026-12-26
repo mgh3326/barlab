@@ -5,17 +5,18 @@
 the database triggers refuse UPDATE, DELETE and TRUNCATE for every role. Every
 insert here is ``ON CONFLICT DO NOTHING`` on the natural key, so a re-run writes
 zero rows and the first stored value is never overwritten. Reads never use the
-writer connection; the writer is opened by :func:`barlab.signals.store.connect_writer`.
+writer connection; the writer is opened by :func:`barlab.pi.connect_writer`.
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
+
+from barlab.pi import canonical_json, inserted_rows
 
 from .rules import OutcomeRow
 
@@ -87,15 +88,6 @@ class RecordWritten:
     inserted: int
 
 
-def _dumps(value: object) -> str:
-    return json.dumps(value, sort_keys=True, ensure_ascii=False)
-
-
-def _affected(status: str) -> int:
-    """asyncpg command tag 'INSERT 0 n' -> n."""
-    return int(status.rsplit(" ", 1)[-1])
-
-
 async def insert_signals(conn: Any, records: Sequence[SignalRecord]) -> int:
     """Insert signal rows. Returns the number actually inserted."""
     inserted = 0
@@ -108,13 +100,13 @@ async def insert_signals(conn: Any, records: Sequence[SignalRecord]) -> int:
             record.grp,
             record.display_only,
             record.close,
-            _dumps(record.conditions),
+            canonical_json(record.conditions),
             record.capture_time,
             record.capture_source,
             record.first_enterable_at,
             record.universe_basis,
         )
-        inserted += _affected(status)
+        inserted += inserted_rows(status)
     return inserted
 
 
@@ -126,7 +118,7 @@ async def claim_session(
 ) -> bool:
     """Claim one rule and session. True only for the first claim."""
     row = await conn.fetchrow(
-        _CLAIM_SESSION, rule_version, session_date, _dumps(counts)
+        _CLAIM_SESSION, rule_version, session_date, canonical_json(counts)
     )
     return row is not None
 
@@ -178,7 +170,7 @@ async def insert_outcomes(
             row.touch_session,
             evidence_at,
         )
-        inserted += _affected(status)
+        inserted += inserted_rows(status)
     return inserted
 
 

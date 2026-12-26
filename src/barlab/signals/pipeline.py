@@ -255,12 +255,13 @@ def bars_frame(records: Sequence[Any]) -> pl.DataFrame:
 
     ``records`` are asyncpg ``Record`` objects (or plain row sequences in
     tests). A ``Record`` is not a ``collections.abc.Sequence``, so it is
-    materialized as a tuple before the frame build.
+    materialized as a tuple before the frame build. Bars that share a session
+    keep the query's time order, as in AT.
     """
     df = pl.DataFrame([tuple(r) for r in records], schema=_BARS_SCHEMA, orient="row")
     return df.with_columns(
         pl.col("time").dt.convert_time_zone(KST_ZONE).dt.date().alias("session")
-    ).sort("symbol", "session")
+    ).sort("symbol", "session", maintain_order=True)
 
 
 def official_frame(records: Sequence[Any]) -> pl.DataFrame:
@@ -322,7 +323,8 @@ def assemble_universe(
         left_on=["symbol", "session"],
         right_on=["symbol", "session_date"],
         how="left",
-    ).sort("symbol", "session")
+        maintain_order="left",
+    ).sort("symbol", "session", maintain_order=True)
     stats = {
         "official_rows": official.height,
         "official_close_replaced": 0,

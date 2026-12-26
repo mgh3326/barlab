@@ -11,6 +11,9 @@ KST = ZoneInfo("Asia/Seoul")
 ET = ZoneInfo("America/New_York")
 NXT_LAUNCH = date(2025, 3, 4)
 KRX_AFTER_LAUNCH = date(2026, 9, 14)
+# KRX notice: 2026-06-03 closed for the nationwide local elections (https://kind.krx.co.kr/external/2026/05/20/000110/20260520000197/32154.htm).
+# KRX notice: 2026-07-17 closed for Constitution Day, restored as a public holiday (https://kind.krx.co.kr/external/2026/05/20/000110/20260520000197/32154.htm).
+KRX_CLOSED_DATES = frozenset({date(2026, 6, 3), date(2026, 7, 17)})
 KRX_CSAT = {date(2024, 11, 14), date(2025, 11, 13), date(2026, 11, 19)}
 
 
@@ -27,9 +30,12 @@ class SessionSegment(StrEnum):
 
 
 @lru_cache(maxsize=2)
-def _calendar(market: str):
-    # Request historical coverage explicitly. The library's rolling default
-    # start can exclude the earliest years of the US corpus.
+def exchange_calendar(market: str):
+    """The one XKRX/XNYS calendar of this package.
+
+    The library's default start rolls with today's date, so old sessions would
+    drop out as time passes. A fixed start keeps every run on the same history.
+    """
     return calendars.get_calendar(
         {"kr": "XKRX", "us": "XNYS"}[market], start="2000-01-01"
     )
@@ -37,8 +43,10 @@ def _calendar(market: str):
 
 @lru_cache(maxsize=4096)
 def regular_session_bounds(market: str, day: date) -> tuple[datetime, datetime] | None:
+    if market == "kr" and day in KRX_CLOSED_DATES:
+        return None
     try:
-        calendar = _calendar(market)
+        calendar = exchange_calendar(market)
         if calendar.is_session(day.isoformat()):
             opens = calendar.session_open(day.isoformat())
             closes = calendar.session_close(day.isoformat())

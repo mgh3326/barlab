@@ -12,11 +12,9 @@ from __future__ import annotations
 import logging
 from datetime import date, timedelta
 
-logger = logging.getLogger(__name__)
+from barlab.session import KRX_CLOSED_DATES, exchange_calendar
 
-# KRX notice: 2026-06-03 closed for the nationwide local elections (https://kind.krx.co.kr/external/2026/05/20/000110/20260520000197/32154.htm).
-# KRX notice: 2026-07-17 closed for Constitution Day, restored as a public holiday (https://kind.krx.co.kr/external/2026/05/20/000110/20260520000197/32154.htm).
-_KR_CLOSED_DATE_OVERRIDES = frozenset({date(2026, 6, 3), date(2026, 7, 17)})
+logger = logging.getLogger(__name__)
 
 # Bounded search horizon for next/previous session lookups. The worst-case
 # Korean lunar-holiday cluster (Seollal / Chuseok overlapping weekends and an
@@ -25,21 +23,19 @@ _KR_CLOSED_DATE_OVERRIDES = frozenset({date(2026, 6, 3), date(2026, 7, 17)})
 _SESSION_SEARCH_DAYS = 32
 
 
-def _calendar():
-    import exchange_calendars as xcals
-
-    return xcals.get_calendar("XKRX")
-
-
 def _status(day: date) -> str:
     """``open``, ``closed`` or ``unknown`` (unresolvable: fail closed)."""
-    if day in _KR_CLOSED_DATE_OVERRIDES:
+    if day in KRX_CLOSED_DATES:
         return "closed"
 
     import pandas as pd
 
     try:
-        return "open" if bool(_calendar().is_session(pd.Timestamp(day))) else "closed"
+        return (
+            "open"
+            if bool(exchange_calendar("kr").is_session(pd.Timestamp(day)))
+            else "closed"
+        )
     except (ValueError, KeyError):
         return "unknown"
     except Exception:  # noqa: BLE001 - expose uncertainty without claiming open/closed
@@ -81,7 +77,9 @@ def trading_sessions_in_range(start: date, end: date) -> list[date]:
     if end < start:
         return []
     try:
-        sessions = _calendar().sessions_in_range(pd.Timestamp(start), pd.Timestamp(end))
+        sessions = exchange_calendar("kr").sessions_in_range(
+            pd.Timestamp(start), pd.Timestamp(end)
+        )
     except (ValueError, KeyError):
         return []
     except Exception:  # noqa: BLE001 - fail-closed on any calendar/library error

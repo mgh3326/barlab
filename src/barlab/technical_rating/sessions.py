@@ -21,6 +21,7 @@ from typing import Literal
 
 from barlab import krx_calendar
 from barlab.kst import KST_TZ
+from barlab.session import exchange_calendar
 
 from .votes import HISTORY_LIMIT
 
@@ -32,17 +33,11 @@ HISTORY_DAYS = 650
 _SEARCH_DAYS = 32
 
 
-def _xnys():
-    import exchange_calendars as xcals
-
-    return xcals.get_calendar("XNYS")
-
-
 def _us_is_session(day: date) -> bool:
     import pandas as pd
 
     try:
-        return bool(_xnys().is_session(pd.Timestamp(day)))
+        return bool(exchange_calendar("us").is_session(pd.Timestamp(day)))
     except (ValueError, KeyError):
         return False
     except Exception:  # noqa: BLE001 - fail closed on any calendar/library error
@@ -74,7 +69,9 @@ def trading_sessions_in_range(market: Market, start: date, end: date) -> list[da
     if end < start:
         return []
     try:
-        sessions = _xnys().sessions_in_range(pd.Timestamp(start), pd.Timestamp(end))
+        sessions = exchange_calendar("us").sessions_in_range(
+            pd.Timestamp(start), pd.Timestamp(end)
+        )
     except (ValueError, KeyError):
         return []
     except Exception:  # noqa: BLE001 - fail closed on any calendar/library error
@@ -90,7 +87,7 @@ def regular_session_close(day: date) -> datetime | None:
     import pandas as pd
 
     try:
-        return _xnys().session_close(pd.Timestamp(day)).to_pydatetime()
+        return exchange_calendar("us").session_close(pd.Timestamp(day)).to_pydatetime()
     except (ValueError, KeyError):
         return None
     except Exception:  # noqa: BLE001 - fail closed on any calendar/library error

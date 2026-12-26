@@ -31,4 +31,4 @@ python -m barlab.kr_swing label --compare --run-date YYYY-MM-DD
 `AT_PI_WRITE_DSN`(`at_barlab_writer`, `public.kr_swing_*` SELECT+INSERT, hk 9036)이다.
 종료 코드 0 정상, 2 거부(`calendar_unknown`, `not_a_session`, `session_not_settled`,
 `collection_incomplete`, `not_current_forward_session`, `before_forward_start`,
-`run_date_in_future`), 1은 `--compare` 불일치다. 재실행은 insert-only 자연키 충돌로 0행을 추가한다.
+`run_date_in_future`)·실행 실패(DB 연결 등), 1은 `--compare` 불일치다. 재실행은 insert-only 자연키 충돌로 0행을 추가한다.

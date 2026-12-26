@@ -25,13 +25,13 @@ The schedule is not registered here; see deploy/dagu/barlab-kr-signals/.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import resource
 import sys
 from collections import Counter
 from datetime import date
 
+from barlab.job import run_job
 from barlab.krx_calendar import previous_trading_session
 from barlab.kst import today_kst
 from barlab.pi import connect_writer, pi_read_transaction
@@ -144,7 +144,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
-    return asyncio.run(_run(args.date, commit=bool(args.commit), compare=args.compare))
+    return run_job(_run(args.date, commit=bool(args.commit), compare=args.compare))
 
 
 if __name__ == "__main__":

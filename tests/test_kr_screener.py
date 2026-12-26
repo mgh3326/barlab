@@ -634,20 +634,22 @@ def test_child_failure_rolls_back_parent():
     assert writer.transactions == []
 
 
-def test_failed_batch_publishes_no_preset(monkeypatch):
+def test_failed_batch_publishes_no_preset(monkeypatch, capsys):
     writer = Writer(reject_preset="high_dividend")
     _wire(monkeypatch, Reader(), writer)
-    with pytest.raises(RuntimeError, match="preset publication failed"):
-        cli.main(
-            [
-                "run",
-                "--all",
-                "--date",
-                str(DAY),
-                "--cutoff",
-                CUTOFF.isoformat(),
-                "--commit",
-            ]
-        )
+    code = cli.main(
+        [
+            "run",
+            "--all",
+            "--date",
+            str(DAY),
+            "--cutoff",
+            CUTOFF.isoformat(),
+            "--commit",
+        ]
+    )
+    assert code == 2
+    output = capsys.readouterr()
+    assert "preset publication failed" in output.err and not output.out
     assert writer.closed
     assert writer.transactions == []

@@ -53,7 +53,7 @@ Column meanings are in `src/barlab/minute_store/README.md`; the session and puri
 - `pipeline.py`: reads and Polars computation, no writes
 - `store.py`: the only writer of that package's tables
 - `compare.py`: read-only diff against the rows AT stored
-- `cli.py`: the default is a dry run; `--commit` writes, `--compare` diffs. Exit codes: 0 done, 1 compare mismatch, 2 refused
+- `cli.py`: the default is a dry run; `--commit` writes, `--compare` diffs. Exit codes (`job.run_job`): 0 done, 1 compare mismatch only, 2 refused or failed
 
 What spans the packages:
 
@@ -61,7 +61,7 @@ What spans the packages:
 - **Settled bars only.** In the KR jobs a daily bar generally counts once its last write falls on a KST date after its session, with official KRX rows as an overlay. A run with incomplete collection is refused rather than partly written.
 - **Definitions are versioned.** Changing a rule or parameter means a new definition version, not an edit; `signals` refuses a definition whose stored hash differs.
 - **Writes are insert-only** with `ON CONFLICT DO NOTHING` or appended revisions. The exception is `screener_snapshots`, which upserts changed rows.
-- **`signals` doubles as the shared library**: `signals.krx_calendar`, the frame builders and KST helpers in `signals.pipeline`, `signals.rules` and `signals.store.connect_writer` are imported by the other jobs, so a change there can move several outputs.
+- **Shared code sits at the top level**: `session.py` (the exchange calendars and KRX notice closures), `krx_calendar.py`, `kst.py`, `pi.py` (connections and write helpers) and `job.py`. The frame builders in `signals.pipeline` and `signals.rules` are also imported by other jobs. A change to any of these can move several outputs. `signals/krx_calendar.py` only re-exports the old path for `patterns.record`.
 
 ## Pattern and confluence research
 
@@ -71,6 +71,8 @@ What spans the packages:
 - **`patterns.record`** is the only writer here: a dry run by default, and `--commit` appends to AT's `public.chart_pattern_*` tables.
 - **`patterns.null`** is the block-bootstrap random-price baseline, reused by the confluence studies.
 - **`confluence`** builds events stamped with when they became knowable (`events.py`, which carries no outcome columns) and labels outcomes separately. The studies read an offline Binance archive.
+
+`tests/test_research_golden.py` pins detector, null and confluence output on synthetic bars; its docstring has the re-record command for intended changes.
 
 The confluence study is pre-registered in `docs/research/confluence/PREREG.md`. Its TEST window (2026-07-01 to 2026-12-31) is sealed: don't read those bars or bypass `study.authorize_window`. The hash in `manifest.json` covers `PREREG.md` up to the "DEV-only evidence combinations" heading, so leave that part byte-for-byte unchanged and append new DEV-only studies at the end.
 

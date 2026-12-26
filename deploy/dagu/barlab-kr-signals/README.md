@@ -37,4 +37,4 @@ uv run --locked --project "$BARLAB_HOME" python -m barlab.signals --compare --da
 이벤트(`first_captured_at`은 실행 행의 `computed_at`). 재실행은 이미 포착된
 이벤트를 0행 추가한다. 종료 코드 0 정상, 2 거부(`not_a_session`,
 `session_not_settled`, `calendar_unknown`, `collection_incomplete`,
-`definition_drift`), 1은 `--compare` 불일치.
+`definition_drift`)·실행 실패(DB 연결 등), 1은 `--compare` 불일치.

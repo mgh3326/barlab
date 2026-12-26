@@ -1,10 +1,10 @@
 """Command-line entry point for settled daily indicator v2."""
 
 import argparse
-import asyncio
 import json
 from datetime import UTC, date, datetime
 
+from barlab.job import run_job
 from barlab.pi import pi_read_transaction, pi_write_transaction
 from barlab.signals.pipeline import SignalsRefused
 
@@ -68,17 +68,19 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--sessions must be positive")
     if args.commit and args.compare:
         parser.error("--compare cannot be combined with --commit")
+    handled = (ConnectionError, RuntimeError, SignalsRefused, ValueError)
     try:
-        return asyncio.run(
+        return run_job(
             run(
                 args.market,
                 args.sessions,
                 args.date,
                 commit=args.commit,
                 compare=args.compare,
-            )
+            ),
+            handled=handled,
         )
-    except (ConnectionError, RuntimeError, SignalsRefused, ValueError) as exc:
+    except handled as exc:
         parser.exit(2, f"{exc}\n")
 
 
